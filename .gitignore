@@ -3,3 +3,7 @@
 *.jou
 *.log
 __pycache__/
+target/
+/rtl/spinal/project/project/
+/rtl/spinal/.bsp/
+/rtl/spinal/.metals/

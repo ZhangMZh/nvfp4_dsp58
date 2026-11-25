@@ -6,23 +6,27 @@ and cross-block accumulation remain external. Both modes support II=1 and backpr
 ## Design
 
 - **Exact integer mapping:** Decode each NVFP4 E2M1 value `x` as the signed integer `q = 2*x`, with magnitudes `{0, 1, 2, 3, 4, 6, 8, 12}`. The unscaled output is `Q = sum(q_a*q_b)`, so the E2M1 dot product is exactly `Q/4`.
-- **Four DSP58s for 16 products:** DSP58 provides a native three-product sum mode that DSP48E2 lack; see [AMD's architecture comparison](https://docs.amd.com/r/en-US/am004-versal-dsp-engine/Differences-from-Previous-Generations). Each group of four uses the DSP58 INT8 dot-product mode for three products; a LUT computes the fourth and adds it through `C/CARRYIN`. A fabric adder tree combines the four group sums. 
+- **Four DSP58s for 16 products:** DSP58 provides a native three-product sum mode that DSP48E2 lacks; see [AMD's architecture comparison](https://docs.amd.com/r/en-US/am004-versal-dsp-engine/Differences-from-Previous-Generations). Each group of four feeds unsigned 4-bit magnitudes and product signs (`NEGATE[2:0]`, `INMODEREG=1`) into DSP58 `INT8` dot-product mode for three products, while a 6-input LUT table computes the fourth unsigned product and adds or subtracts it inside the DSP58 ALU through `Z=C`, `ALUMODE` and `CARRYIN`. A two-level fabric adder tree combines the four group sums.
+- **Optional exact E4M3 block scaling:** Decompose each scale into a 4-bit unsigned mantissa, sign and shift, multiply the two mantissas in LUTs (`4x4` unsigned), multiply by `Q` in a fifth `INT24` DSP58 (`NEGATE[0]` applying the combined scale sign), and shift left into an exact signed 48-bit Q27.20 fixed-point result with no rounding loss.
 
 ## Interfaces
 
-| Unscaled module/function | Scaled module/function | Role |
-| --- | --- | --- |
-| `nvfp4_dot16` | `nvfp4_scaled_dot16` | Datapath with clock enable and input/output valid |
-| `nvfp4_dot16_axis` | `nvfp4_scaled_dot16_axis` | RTL AXI4-Stream interface to the datapath |
-| `nvfp4_dot16_rtl` | `nvfp4_scaled_dot16_rtl` | FIFO interface for HLS RTL blackbox integration |
-| `nvfp4_dot16_hls` | `nvfp4_scaled_dot16_hls` | HLS DATAFLOW AXI4-Stream integration of the RTL blackbox |
+| Unscaled module/function | Scaled module/function | Reset | Role |
+| --- | --- | --- | --- |
+| `nvfp4_dot16` | `nvfp4_scaled_dot16` | `rst` (active-high) | Datapath with clock enable and input/output valid |
+| `nvfp4_dot16_axis` | `nvfp4_scaled_dot16_axis` | `ap_rst` (active-high) | RTL AXI4-Stream interface to the datapath |
+| `nvfp4_dot16_rtl` | `nvfp4_scaled_dot16_rtl` | `ap_rst` (active-high) | FIFO interface for HLS RTL blackbox integration |
+| `nvfp4_dot16_hls` | `nvfp4_scaled_dot16_hls` | `ap_rst_n` (active-low) | HLS DATAFLOW AXI4-Stream integration of the RTL blackbox |
 
-Configure with `-DBLOCK_SCALING=ON` to select exact E4M3 block scaling (default OFF):
+- **Input packing:** Low nibble is element 0 (`a[63:0]` in bits `63:0`, `b[63:0]` in bits `127:64`; scaled mode adds `scale_a` in bits `135:128` and `scale_b` in bits `143:136`).
+- **Output format:** Unscaled stream sign-extends 13-bit signed `Q` to 16 bits (`dot = Q / 4`). Scaled stream places the exact signed 48-bit result (`dot * 2^20`) in bits `47:0`, `invalid` in bit `48` (set with zeroed result when either E4M3 scale is NaN `0x7f`/`0xff`), and zeros in bits `63:49`.
 
-| Mode | DSP58 | Input / stream output | Unstalled RTL AXIS / HLS latency |
-| --- | ---: | --- | --- |
-| OFF | 4 | 128 / 16 bits | 2 / 6 clocks |
-| ON | 5 | 144 / 64 bits | 5 / 9 clocks |
+Configure with `-DBLOCK_SCALING=ON` to select exact E4M3 block scaling (default OFF). Routed resources below are for `nvfp4_*dot16_axis` on Versal V80 (`xcv80-lsva4737-2MHP-e-S`, Vivado 2025.1, 300 MHz):
+
+| Mode | DSP58 | Routed LUT / FF | Input / stream output | Unstalled RTL AXIS / HLS latency |
+| --- | ---: | ---: | --- | --- |
+| OFF | 4 | 125 / 38 | 128 / 16 bits | 2 / 6 clocks |
+| ON | 5 | 254 / 127 | 144 / 64 bits | 5 / 9 clocks |
 
 ## Build and validation
 
@@ -36,9 +40,9 @@ ctest --test-dir build --output-on-failure
 cmake --build build --target rtl-sim-core hls-csim --parallel 2
 
 # Additional checks (run as needed)
-cmake --build build --target rtl-sim --parallel 2  # Core, AXIS, FIFO, integration
-cmake --build build --target hls-synth           # HLS synthesis
-cmake --build build --target hls-cosim           # C/RTL + external AXIS simulation
+cmake --build build --target rtl-sim --parallel 2   # Core, AXIS, FIFO, integration
+cmake --build build --target hls-synth              # HLS synthesis
+cmake --build build --target hls-cosim              # C/RTL + external AXIS simulation
 cmake --build build --target rtl-impl --parallel 2  # Place/route and timing
 ```
 
@@ -75,7 +79,7 @@ update_ip_catalog
 
 In Block Design, use **Add IP**, select the exported IP, and connect its clock,
 reset and input/output AXI streams. Match reset polarity and stream widths to the
-interface table. 
+interface table.
 
 ### Reuse inside an HLS design
 
@@ -97,6 +101,6 @@ add_files -blackbox /path/to/build/hls-csim/nvfp4_scaled_dot16.json
 
 Add `hls/include` to the include path and call the function above using
 internal `hls::stream` channels; see [top.cpp](hls/src/top.cpp) for the DATAFLOW
-integration. 
+integration.
 
 [MIT License](LICENSE).

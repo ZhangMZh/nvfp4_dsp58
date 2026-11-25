@@ -7,14 +7,6 @@ set work [file normalize $work]
 if {$mode ni {csim synth cosim ip}} {
     error "Unknown HLS mode: $mode"
 }
-set crt [exec gcc -print-file-name=crt1.o]
-if {[file exists $crt]} {
-    set libdir [file dirname $crt]
-    if {[info exists ::env(LIBRARY_PATH)]} {
-        append libdir :$::env(LIBRARY_PATH)
-    }
-    set ::env(LIBRARY_PATH) $libdir
-}
 open_project -reset $work/project
 set family [expr {$scaled ? "nvfp4_scaled_dot16" : "nvfp4_dot16"}]
 set_top ${family}_hls
@@ -42,19 +34,17 @@ if {$mode eq "ip"} {
     if {[string match "2025.1*" [version -short]]} {
         set procname ::AP::DESIGN_DATA::generate_json
         set old {set filepath_args [list "-quiet" "-filepaths" "relative" "-fileroot" $outdir]}
-        set body [info body $procname]
-        if {[string first $old $body] < 0} {
-            error "Unsupported 2025.1 metadata writer"
-        }
-        set args {}
-        foreach arg [info args $procname] {
-            if {[info default $procname $arg value]} {
-                lappend args [list $arg $value]
-            } else {
-                lappend args $arg
+        if {[info procs $procname] ne "" && [string first $old [info body $procname]] >= 0} {
+            set args {}
+            foreach arg [info args $procname] {
+                if {[info default $procname $arg value]} {
+                    lappend args [list $arg $value]
+                } else {
+                    lappend args $arg
+                }
             }
+            proc $procname $args [string map [list $old {set filepath_args [list "-quiet" "-filepaths" "absolute"]}] [info body $procname]]
         }
-        proc $procname $args [string map [list $old {set filepath_args [list "-quiet" "-filepaths" "absolute"]}] $body]
     }
     export_design -format ip_catalog -rtl verilog -vendor nvfp4.org -library hls
 }

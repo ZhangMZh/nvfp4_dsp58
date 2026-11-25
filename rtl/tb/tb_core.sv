@@ -18,38 +18,33 @@ module tb_core #(parameter integer VECTOR_COUNT = 16384);
 `ifdef BLOCK_SCALING
     wire out_invalid;
     wire [RESULT_WIDTH-1:0] result = {out_invalid, out_data};
-`else
-    wire [RESULT_WIDTH-1:0] result = out_data;
-`endif
-`ifdef BLOCK_SCALING
     nvfp4_scaled_dot16 dut (.*);
 `else
+    wire [RESULT_WIDTH-1:0] result = out_data;
     nvfp4_dot16 dut (.*);
 `endif
     reg [INPUT_WIDTH+OUTPUT_WIDTH-1:0] vectors[0:VECTOR_COUNT-1];
     reg signed [RESULT_WIDTH-1:0] expected[0:VECTOR_COUNT-1];
     integer accepted_at[0:VECTOR_COUNT-1];
-    integer count, cycle, index = 0, head = 0, tail = 0, enabled_cycle = 0;
+    integer cycle, index = 0, head = 0, tail = 0, enabled_cycle = 0;
     integer seed = 55817, outputs = 0, held_checks = 0, reset_ce_checks = 0;
     integer empty_cycles = 0, latency_checks = 0, dropped = 0;
     reg previous_valid;
     reg signed [RESULT_WIDTH-1:0] previous_data;
     string filename;
     initial begin
-        if (!$value$plusargs("vectors=%s", filename) || !$value$plusargs("count=%d", count))
-            $fatal(1, "Missing vectors/count");
-        if (count > VECTOR_COUNT)
-            $fatal(1, "Too many vectors");
-        $readmemh(filename, vectors, 0, count - 1);
+        if (!$value$plusargs("vectors=%s", filename) || VECTOR_COUNT <= 0)
+            $fatal(1, "Missing vectors");
+        $readmemh(filename, vectors, 0, VECTOR_COUNT - 1);
         repeat (40) @(negedge clk);
-        for (cycle = 0; cycle < count * 16 + 10000; cycle = cycle + 1) begin
+        for (cycle = 0; cycle < VECTOR_COUNT * 16 + 10000; cycle = cycle + 1) begin
             rst = (cycle == 0 || cycle == 311 || cycle == 997);
             ce = (cycle < 256 || (($random(seed) & 3) != 0));
             if (cycle == 0 || cycle == 311)
                 ce = 0;
             if (cycle >= 600 && cycle < 700)
                 ce = 0;
-            in_valid = !rst && index < count && (cycle < 256 || (($random(seed) & 3) != 0));
+            in_valid = !rst && index < VECTOR_COUNT && (cycle < 256 || (($random(seed) & 3) != 0));
             // The direct CE contract must ignore arbitrarily changing inputs while frozen.
             in_data = ce && in_valid ? vectors[index][INPUT_WIDTH-1:0] :
                 {$random(seed), $random(seed), $random(seed), $random(seed), $random(seed)};
@@ -95,15 +90,15 @@ module tb_core #(parameter integer VECTOR_COUNT = 16384);
                     $fatal(1, "Core changed while CE was low");
                 held_checks = held_checks + 1;
             end
-            if (index == count && head == tail && !out_valid)
+            if (index == VECTOR_COUNT && head == tail && !out_valid)
                 empty_cycles = empty_cycles + 1;
             else
                 empty_cycles = 0;
             if (empty_cycles == 32) begin
-                if (outputs != count || held_checks < 100 || reset_ce_checks != 2 || dropped == 0)
+                if (outputs != VECTOR_COUNT || held_checks < 100 || reset_ce_checks != 2 || dropped == 0)
                     $fatal(1, "Incomplete core coverage");
                 $display("PASS core vectors=%0d latency_checks=%0d held_checks=%0d reset_ce_checks=%0d",
-                         count, latency_checks, held_checks, reset_ce_checks);
+                         VECTOR_COUNT, latency_checks, held_checks, reset_ce_checks);
                 $finish;
             end
             @(negedge clk);

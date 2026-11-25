@@ -6,26 +6,25 @@ import spinal.core._
 object E2m1 {
     private val magnitudes = Seq(0, 1, 2, 3, 4, 6, 8, 12)
 
-    def decode(code: Bits): SInt = {
-        val value = SInt(5 bits)
-        value.assignDontCare()
-        switch(code) {
-            for (i <- 0 until 16) {
-                is(B(i, 4 bits)) {
-                    value := S(if (i < 8) magnitudes(i) else -magnitudes(i & 7), 5 bits)
-                }
-            }
-        }
-        value
+    def magnitude(code: Bits): UInt = {
+        val exponent = code(2 downto 1).asUInt
+        val fraction = code(0).asUInt
+        Mux(exponent === 0, fraction.resize(4),
+            (U(2, 4 bits) | fraction.resize(4)) |<< (exponent - 1))
     }
 
-    // Multiplication happens in Scala; generated hardware is a combinational truth table.
+    // Multiplication happens in Scala; identical nonzero products share switch arms.
+    private val product_groups = (for (i <- 1 until 8; j <- 1 until 8)
+        yield (i * 8 + j) -> (magnitudes(i) * magnitudes(j)))
+        .groupMap(_._2)(_._1).toSeq.sortBy(_._1)
+
     def magnitude_product(a: Bits, b: Bits): Bits = {
         val value = Bits(8 bits)
-        value.assignDontCare()
+        value := 0
         switch(a ## b) {
-            for (i <- 0 until 8; j <- 0 until 8) {
-                is(B(i * 8 + j, 6 bits)) { value := B(magnitudes(i) * magnitudes(j), 8 bits) }
+            for ((product, keys) <- product_groups) {
+                val codes = keys.map(B(_, 6 bits))
+                is(codes.head, codes.tail: _*) { value := B(product, 8 bits) }
             }
         }
         value
@@ -44,6 +43,10 @@ class Dot16(block_scaling: Boolean) extends Component {
         val out_invalid = if (block_scaling) out Bool() else null
     }
 
+    def stream_word: Bits = if (block_scaling)
+        B(0, 15 bits) ## io.out_invalid.asBits ## io.out_data.asBits
+    else io.out_data.resize(16).asBits
+
     val pipeline = new ClockingArea(ClockDomain(
         clock = io.clk, reset = io.rst,
         config = ClockDomainConfig(resetKind = SYNC, resetActiveLevel = HIGH)
@@ -55,27 +58,24 @@ class Dot16(block_scaling: Boolean) extends Component {
         val groups = (0 until 4).map(g => new Area {
             val a = io.in_data(g * 16 + 15 downto g * 16)
             val b = io.in_data(64 + g * 16 + 15 downto 64 + g * 16)
-            val a_port = Bits(27 bits)
-            val b_port = Bits(24 bits)
-            for (k <- 0 until 3) {
-                a_port(k * 9 + 8 downto k * 9) := E2m1.decode(a(k * 4 + 3 downto k * 4)).resize(9).asBits
-                b_port(k * 8 + 7 downto k * 8) := E2m1.decode(b(k * 4 + 3 downto k * 4)).resize(8).asBits
-            }
+            val a_slots = (0 until 3).map(k => E2m1.magnitude(a(k * 4 + 2 downto k * 4)).resize(9).asBits)
+            val b_slots = (0 until 3).map(k => E2m1.magnitude(b(k * 4 + 2 downto k * 4)).resize(8).asBits)
 
             val magnitude = E2m1.magnitude_product(a(14 downto 12), b(14 downto 12))
             val sign = a(15) ^ b(15)
-            val complement = (B(0, 1 bits) ## magnitude) ^ Mux(sign, B(511, 9 bits), B(0, 9 bits))
-            // Keep this register in fabric for hold repair, aligned with DSP AREG/BREG.
-            val fourth_pipe = Reg(Bits(10 bits)) init(0)
+            // Keep this register in fabric for hold repair, aligned with DSP AREG/BREG/INMODEREG.
+            val fourth_pipe = Reg(Bits(9 bits)) init(0)
             fourth_pipe.addAttribute("dont_touch", "yes")
-            when(io.ce) { fourth_pipe := sign.asBits ## complement }
+            when(io.ce) { fourth_pipe := sign.asBits ## magnitude }
 
-            val dsp = new Dsp58
-            dsp.connect_control(io.clk, io.rst, io.ce)
-            dsp.io.A := a_port.asSInt.resize(34).asBits
-            dsp.io.B := b_port
-            dsp.io.C := fourth_pipe(8 downto 0).asSInt.resize(58).asBits
-            dsp.io.CARRYIN := fourth_pipe(9)
+            val dsp = new Dsp58(mode = "INT8", areg = 1)
+            dsp.connect_control(io.clk, io.rst, io.ce, opmode = 0x035)
+            dsp.io.A := B(0, 7 bits) ## a_slots(2) ## a_slots(1) ## a_slots(0)
+            dsp.io.B := b_slots(2) ## b_slots(1) ## b_slots(0)
+            dsp.io.NEGATE := (a(11) ^ b(11)) ## (a(7) ^ b(7)) ## (a(3) ^ b(3))
+            dsp.io.C := fourth_pipe(7 downto 0).resize(58)
+            dsp.io.ALUMODE := B(0, 3 bits) ## fourth_pipe(8).asBits
+            dsp.io.CARRYIN := fourth_pipe(8)
             val sum = dsp.io.P(10 downto 0).asSInt
         })
 
@@ -98,36 +98,38 @@ class Dot16(block_scaling: Boolean) extends Component {
                 val exponent = code(6 downto 3).asUInt
                 val fraction = code(2 downto 0).asUInt
                 val invalid = code(6 downto 0) === B(127, 7 bits)
-                val magnitude = UInt(4 bits)
-                magnitude := U(8, 4 bits) | fraction.resize(4)
-                when(exponent === 0) { magnitude := fraction.resize(4) }
-                when(invalid) { magnitude := 0 }
-                val mantissa = magnitude.resize(5).asSInt
-                val signed_mantissa = Mux(code(7), -mantissa, mantissa)
+                val magnitude = Mux(invalid, U(0, 4 bits),
+                    Mux(exponent === 0, fraction.resize(4), U(8, 4 bits) | fraction.resize(4)))
                 val shift = Mux(exponent === 0, U(0, 4 bits), exponent - 1)
-                val m1 = stage(signed_mantissa)
+                val u1 = stage(magnitude)
                 val h1 = stage(shift)
-                val invalid1 = stage(invalid)
             })
-            val mantissa_product = scales(0).m1 * scales(1).m1
-            mantissa_product.addAttribute("use_dsp", "no")
-            val k2 = stage(mantissa_product.resize(9))
-            val h2 = stage(scales(0).h1.resize(5) + scales(1).h1.resize(5))
-            val invalid2 = stage(scales(0).invalid1 || scales(1).invalid1)
+            val sign1 = stage(io.in_data(135) ^ io.in_data(143))
+            val invalid1 = stage(scales(0).invalid || scales(1).invalid)
 
-            val q3 = stage(total)
-            val k3 = stage(k2)
+            val mantissa_product = scales(0).u1 * scales(1).u1
+            mantissa_product.addAttribute("use_dsp", "no")
+            val sign2 = stage(sign1)
+            val h2 = stage(scales(0).h1.resize(5) + scales(1).h1.resize(5))
+            val invalid2 = stage(invalid1)
+
+            // Unsigned 8-bit scale product enters A (AREG=2); critical-path total enters B (BREG=1).
+            val scale_dsp = new Dsp58(mode = "INT24", areg = 2)
+            scale_dsp.connect_control(io.clk, io.rst, io.ce, opmode = 0x005)
+            scale_dsp.io.A := mantissa_product.asBits.resize(34)
+            scale_dsp.io.B := total.resize(24).asBits
+            scale_dsp.io.NEGATE := B(0, 2 bits) ## sign2.asBits
+            scale_dsp.io.C := 0
+            scale_dsp.io.ALUMODE := 0
+            scale_dsp.io.CARRYIN := False
+
             val h3 = stage(h2)
             val invalid3 = stage(invalid2)
-            val product = q3 * k3
-            product.addAttribute("use_dsp", "yes")
-            // |Q*K| <= 2304*225 = 518400 < 2^19; signed 20 bits are exact.
-            val p4 = stage(product.resize(20))
+            // |Q*K| <= 2304*225 = 518400 < 2^19; signed 20 bits from PREG are exact.
+            val p4 = scale_dsp.io.P(19 downto 0).asSInt
             val h4 = stage(h3)
             val invalid4 = stage(invalid3)
-            val shifted5 = stage((p4.resize(48) |<< h4).resize(48))
-            shifted5.addAttribute("dont_touch", "yes")
-            io.out_data := shifted5
+            io.out_data := stage((p4.resize(48) |<< h4).resize(48))
             io.out_invalid := stage(invalid4)
             io.out_valid := (0 until 3).foldLeft(valid_pipe(1))((valid, _) => stage(valid))
         } else {
@@ -159,9 +161,7 @@ class Dot16Axis(block_scaling: Boolean) extends Component {
     core.io.in_data := io.s_axis_tdata
     io.s_axis_tready := advance
     io.m_axis_tvalid := !io.ap_rst && core.io.out_valid
-    io.m_axis_tdata := (if (block_scaling)
-        B(0, 15 bits) ## core.io.out_invalid.asBits ## core.io.out_data.asBits
-    else core.io.out_data.resize(16).asBits)
+    io.m_axis_tdata := core.stream_word
 }
 
 class Dot16Fifo(block_scaling: Boolean) extends Component {
@@ -185,7 +185,5 @@ class Dot16Fifo(block_scaling: Boolean) extends Component {
     core.io.in_data := io.input_dout
     io.input_read := advance && io.input_empty_n
     io.output_write := !io.ap_rst && io.ap_ce && core.io.out_valid && io.output_full_n
-    io.output_din := (if (block_scaling)
-        B(0, 15 bits) ## core.io.out_invalid.asBits ## core.io.out_data.asBits
-    else core.io.out_data.resize(16).asBits)
+    io.output_din := core.stream_word
 }

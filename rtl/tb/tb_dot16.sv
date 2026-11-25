@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: MIT
 `timescale 1ns/1ps
+`ifdef BLOCK_SCALING
+`define DOT16_MODULE(suffix) nvfp4_scaled_dot16``suffix
+`else
+`define DOT16_MODULE(suffix) nvfp4_dot16``suffix
+`endif
+
 module tb_dot16 #(
 `ifdef BLOCK_SCALING
     parameter integer CORE_LATENCY = 5,
@@ -22,11 +28,7 @@ module tb_dot16 #(
     wire ready_in, valid_out;
     wire [OUTPUT_WIDTH-1:0] data_out;
 `ifdef TEST_HLS
-`ifdef BLOCK_SCALING
-    nvfp4_scaled_dot16_hls dut (
-`else
-    nvfp4_dot16_hls dut (
-`endif
+    `DOT16_MODULE(_hls) dut (
         .ap_clk(clk),
         .ap_rst_n(!rst),
         .input_r_TDATA(data_in),
@@ -37,11 +39,7 @@ module tb_dot16 #(
         .output_r_TREADY(ready_out)
     );
 `elsif TEST_FIFO
-`ifdef BLOCK_SCALING
-    nvfp4_scaled_dot16_rtl dut (
-`else
-    nvfp4_dot16_rtl dut (
-`endif
+    `DOT16_MODULE(_rtl) dut (
         .ap_clk(clk),
         .ap_rst(rst),
         .ap_ce(ce),
@@ -54,17 +52,9 @@ module tb_dot16 #(
     );
 `else
 `ifdef TEST_INTEGRATION
-`ifdef BLOCK_SCALING
-    nvfp4_scaled_dot16_fixture dut (
+    `DOT16_MODULE(_fixture) dut (
 `else
-    nvfp4_dot16_fixture dut (
-`endif
-`else
-`ifdef BLOCK_SCALING
-    nvfp4_scaled_dot16_axis dut (
-`else
-    nvfp4_dot16_axis dut (
-`endif
+    `DOT16_MODULE(_axis) dut (
 `endif
         .ap_clk(clk),
         .ap_rst(rst),
@@ -79,22 +69,18 @@ module tb_dot16 #(
     reg [INPUT_WIDTH+OUTPUT_WIDTH-1:0] vectors[0:VECTOR_COUNT-1];
     reg [OUTPUT_WIDTH-1:0] expected[0:VECTOR_COUNT-1];
     integer accepted_at[0:VECTOR_COUNT-1];
-    integer count, cycle, index = 0, head = 0, tail = 0, outputs = 0, dropped = 0;
+    integer cycle, index = 0, head = 0, tail = 0, outputs = 0, dropped = 0;
     integer accepted_total = 0, final_outputs = 0;
     integer seed = 55816, empty_cycles = 0, stall_checks = 0, latency_checks = 0, latency = -1;
     reg held = 0, consumed = 0;
     reg [OUTPUT_WIDTH-1:0] held_data;
     string filename;
     initial begin
-        if (!$value$plusargs("vectors=%s", filename))
+        if (!$value$plusargs("vectors=%s", filename) || VECTOR_COUNT <= 0)
             $fatal(1, "Missing vectors");
-        if (!$value$plusargs("count=%d", count))
-            $fatal(1, "Missing count");
-        if (count > VECTOR_COUNT)
-            $fatal(1, "Too many vectors");
-        $readmemh(filename, vectors, 0, count - 1);
+        $readmemh(filename, vectors, 0, VECTOR_COUNT - 1);
         repeat (40) @(negedge clk);
-        for (cycle = 0; cycle < count * 16 + 10000; cycle = cycle + 1) begin
+        for (cycle = 0; cycle < VECTOR_COUNT * 16 + 10000; cycle = cycle + 1) begin
             if (consumed)
                 valid_in = 0;
             consumed = 0;
@@ -115,7 +101,7 @@ module tb_dot16 #(
                 if (cycle == 997)
                     index = 0;
             end else if (!valid_in) begin
-                valid_in = (index < count && (cycle < 256 || (($random(seed) & 3) != 0)));
+                valid_in = (index < VECTOR_COUNT && (cycle < 256 || (($random(seed) & 3) != 0)));
                 if (cycle >= 1200 && cycle < 1400)
                     valid_in = 0;
                 if (valid_in)
@@ -130,8 +116,7 @@ module tb_dot16 #(
 `ifdef TEST_FIFO
                 if (!ce && (ready_in || valid_out))
                     $fatal(1, "FIFO transfer while ap_ce is low");
-`endif
-`ifndef TEST_FIFO
+`else
                 if (held) begin
                     stall_checks = stall_checks + 1;
                     if (!valid_out || data_out !== held_data)
@@ -174,17 +159,17 @@ module tb_dot16 #(
             end
             // Observe registered outputs only after nonblocking updates settle.
             #0.1;
-            if (index == count && head == tail)
+            if (index == VECTOR_COUNT && head == tail)
                 empty_cycles = empty_cycles + 1;
             else
                 empty_cycles = 0;
             if (empty_cycles == 32) begin
-                if (outputs + dropped != accepted_total || final_outputs != count || latency_checks < 200 ||
+                if (outputs + dropped != accepted_total || final_outputs != VECTOR_COUNT || latency_checks < 200 ||
                     dropped == 0)
                     $fatal(1, "Incomplete protocol coverage");
                 $display(
                     "PASS dot16 vectors=%0d outputs=%0d reset_dropped=%0d latency=%0d latency_checks=%0d stall_checks=%0d cycles=%0d",
-                    count, outputs, dropped, latency, latency_checks, stall_checks, cycle
+                    VECTOR_COUNT, outputs, dropped, latency, latency_checks, stall_checks, cycle
                 );
                 $finish;
             end

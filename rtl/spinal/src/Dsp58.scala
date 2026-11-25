@@ -3,15 +3,17 @@ package nvfp4
 
 import spinal.core._
 
-/** Versal INT8 Dot3 plus C/CARRYIN, with input and output registers. */
-class Dsp58 extends BlackBox {
+/** Versal DSP58 primitive for INT8 Dot3 or INT24 scaling multiplication. */
+class Dsp58(mode: String = "INT8", areg: Int = 1) extends BlackBox {
     setDefinitionName("DSP58")
     noIoPrefix()
-    addGeneric("DSP_MODE", "INT8")
+    addGeneric("DSP_MODE", mode)
     addGeneric("USE_SIMD", "ONE58")
-    Seq("AREG", "ACASCREG", "BREG", "BCASCREG", "PREG").foreach(addGeneric(_, 1))
+    addGeneric("AREG", areg)
+    addGeneric("ACASCREG", areg)
+    Seq("BREG", "BCASCREG", "INMODEREG", "PREG").foreach(addGeneric(_, 1))
     Seq("CREG", "CARRYINREG", "MREG", "OPMODEREG", "CARRYINSELREG", "ALUMODEREG",
-        "ADREG", "DREG", "INMODEREG").foreach(addGeneric(_, 0))
+        "ADREG", "DREG").foreach(addGeneric(_, 0))
 
     val io = new Bundle {
         val CLK = in Bool()
@@ -38,12 +40,10 @@ class Dsp58 extends BlackBox {
         val ASYNC_RST = in Bool()
     }
 
-    def connect_control(clk: Bool, rst: Bool, ce: Bool): Unit = {
+    def connect_control(clk: Bool, rst: Bool, ce: Bool, opmode: Int): Unit = {
         io.CLK := clk
-        io.OPMODE := B(0x185, 9 bits)
-        io.ALUMODE := 0
+        io.OPMODE := B(opmode, 9 bits)
         io.INMODE := 0
-        io.NEGATE := 0
         io.CARRYINSEL := 0
         io.D := 0
         io.PCIN := 0

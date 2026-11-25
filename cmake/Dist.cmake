@@ -10,7 +10,9 @@ endforeach()
 foreach(directory IN ITEMS cmake rtl hls tests)
     file(COPY "${ROOT}/${directory}" DESTINATION "${stage}"
         PATTERN "target" EXCLUDE
+        PATTERN "project/project" EXCLUDE
         PATTERN "__pycache__" EXCLUDE
+        PATTERN "*.pyc" EXCLUDE
         PATTERN ".bsp" EXCLUDE
         PATTERN ".metals" EXCLUDE
         PATTERN ".bloop" EXCLUDE)

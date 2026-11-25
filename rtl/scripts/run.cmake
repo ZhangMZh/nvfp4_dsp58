@@ -2,14 +2,15 @@
 include("${CONFIG}")
 require_tool(VIVADO)
 prepare_work("${WORK}")
-# CMake list expansion drops empty arguments; keep the optional scope slot occupied.
-if(NOT DEFINED SCOPE OR SCOPE STREQUAL "")
-    set(SCOPE package)
+set(args "${ROOT}" "${WORK}" "${PART}" "${CLOCK_NS}" ${BLOCK_SCALING})
+if(DEFINED SCOPE AND NOT SCOPE STREQUAL "")
+    list(APPEND args "${SCOPE}")
 endif()
 run_tool("${WORK}" "${FLOW}" DOT16_FLOW_PASS
     "${VIVADO}" -mode batch -nojournal -source "${ROOT}/rtl/scripts/${FLOW}.tcl"
-    -tclargs "${ROOT}" "${WORK}" "${PART}" "${CLOCK_NS}" "${SCOPE}" ${BLOCK_SCALING})
+    -tclargs ${args})
 if(FLOW STREQUAL "package")
-    include("${ROOT}/cmake/Archive.cmake")
-    package_docs("${WORK}/${RTL_FAMILY}_axis.zip" "${WORK}/archive")
+    file(GLOB entries RELATIVE "${WORK}/ip" "${WORK}/ip/*")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${WORK}/${RTL_FAMILY}_axis.zip" --format=zip -- ${entries}
+        WORKING_DIRECTORY "${WORK}/ip" COMMAND_ERROR_IS_FATAL ANY)
 endif()

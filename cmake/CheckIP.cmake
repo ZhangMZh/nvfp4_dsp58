@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
 include("${CONFIG}")
-include("${ROOT}/cmake/Archive.cmake")
 require_tool(VIVADO)
 prepare_work("${BUILD}/ip-check")
 file(GLOB hls_archives "${BUILD}/hls-ip/project/solution/impl/ip/*.zip")
@@ -12,7 +11,8 @@ set(rtl_archive "${BUILD}/rtl-ip/${RTL_FAMILY}_axis.zip")
 set(hls_archive "${hls_archives}")
 foreach(kind IN ITEMS rtl hls)
     set(package "${BUILD}/ip-check/relocated/${kind}")
-    extract_package("${${kind}_archive}" "${package}")
+    prepare_work("${package}")
+    file(ARCHIVE_EXTRACT INPUT "${${kind}_archive}" DESTINATION "${package}")
     set(work "${BUILD}/ip-check/${kind}")
     file(MAKE_DIRECTORY "${work}")
     run_tool("${work}" reimport DOT16_FLOW_PASS

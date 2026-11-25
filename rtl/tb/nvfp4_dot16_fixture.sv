@@ -46,15 +46,21 @@ module nvfp4_dot16_fifo2 #(
     end
 endmodule
 
+`ifdef BLOCK_SCALING
+`define DOT16_MODULE(suffix) nvfp4_scaled_dot16``suffix
+`define DOT16_IN_W 144
+`define DOT16_OUT_W 64
+`else
+`define DOT16_MODULE(suffix) nvfp4_dot16``suffix
+`define DOT16_IN_W 128
+`define DOT16_OUT_W 16
+`endif
+
 // Synthesizable integration fixture: FIFO -> selected-mode core -> FIFO.
 // Both FIFOs add one unstalled handshake cycle; core latency is unchanged.
-`ifdef BLOCK_SCALING
-module nvfp4_scaled_dot16_fixture #(
-    parameter integer INPUT_WIDTH = 144, OUTPUT_WIDTH = 64
-`else
-module nvfp4_dot16_fixture #(
-    parameter integer INPUT_WIDTH = 128, OUTPUT_WIDTH = 16
-`endif
+module `DOT16_MODULE(_fixture) #(
+    parameter integer INPUT_WIDTH = `DOT16_IN_W,
+    parameter integer OUTPUT_WIDTH = `DOT16_OUT_W
 ) (
     input wire ap_clk,
     input wire ap_rst,
@@ -79,11 +85,7 @@ module nvfp4_dot16_fixture #(
         .m_valid(input_valid),
         .m_ready(input_ready)
     );
-`ifdef BLOCK_SCALING
-    (* keep_hierarchy = "yes" *) nvfp4_scaled_dot16_axis dut (
-`else
-    (* keep_hierarchy = "yes" *) nvfp4_dot16_axis dut (
-`endif
+    (* keep_hierarchy = "yes" *) `DOT16_MODULE(_axis) dut (
         .ap_clk(ap_clk),
         .ap_rst(ap_rst),
         .s_axis_tdata(core_input),
