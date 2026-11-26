@@ -209,9 +209,9 @@ module nvfp4_scaled_dot16 (
   wire       [3:0]    _zz_pipeline_scaling_scales_1_shift;
   wire       [4:0]    _zz_pipeline_scaling_h2;
   wire       [4:0]    _zz_pipeline_scaling_h2_1;
-  wire       [7:0]    _zz_A;
+  wire       [33:0]   _zz_A;
+  wire       [22:0]   _zz_A_1;
   wire       [23:0]   _zz_B;
-  wire       [47:0]   _zz__zz_out_data;
   (* shreg_extract = "no" *) reg        [1:0]    pipeline_valid_pipe;
   wire       [15:0]   pipeline_groups_0_a;
   wire       [15:0]   pipeline_groups_0_b;
@@ -359,13 +359,14 @@ module nvfp4_scaled_dot16 (
   (* shreg_extract = "no" *) reg                 pipeline_scaling_sign1;
   (* shreg_extract = "no" *) reg                 pipeline_scaling_invalid1;
   (* use_dsp = "no" *) wire       [7:0]    pipeline_scaling_mantissa_product;
+  (* shreg_extract = "no" *) reg        [7:0]    pipeline_scaling_m2;
   (* shreg_extract = "no" *) reg                 pipeline_scaling_sign2;
   (* shreg_extract = "no" *) reg        [4:0]    pipeline_scaling_h2;
   (* shreg_extract = "no" *) reg                 pipeline_scaling_invalid2;
-  (* shreg_extract = "no" *) reg        [4:0]    pipeline_scaling_h3;
+  (* shreg_extract = "no" *) reg                 pipeline_scaling_coarse3;
   (* shreg_extract = "no" *) reg                 pipeline_scaling_invalid3;
-  wire       [19:0]   pipeline_scaling_p4;
-  (* shreg_extract = "no" *) reg        [4:0]    pipeline_scaling_h4;
+  wire       [47:0]   pipeline_scaling_p4;
+  (* shreg_extract = "no" *) reg                 pipeline_scaling_coarse4;
   (* shreg_extract = "no" *) reg                 pipeline_scaling_invalid4;
   (* shreg_extract = "no" *) reg        [47:0]   _zz_out_data;
   (* shreg_extract = "no" *) reg                 _zz_out_invalid;
@@ -535,9 +536,9 @@ module nvfp4_scaled_dot16 (
   assign _zz_pipeline_scaling_scales_1_shift = (pipeline_scaling_scales_1_exponent - 4'b0001);
   assign _zz_pipeline_scaling_h2 = {1'd0, pipeline_scaling_scales_0_h1};
   assign _zz_pipeline_scaling_h2_1 = {1'd0, pipeline_scaling_scales_1_h1};
-  assign _zz_A = pipeline_scaling_mantissa_product;
+  assign _zz_A_1 = ({15'd0,pipeline_scaling_m2} <<< pipeline_scaling_h2[3 : 0]);
+  assign _zz_A = {11'd0, _zz_A_1};
   assign _zz_B = {{11{pipeline_total[12]}}, pipeline_total};
-  assign _zz__zz_out_data = {{28{pipeline_scaling_p4[19]}}, pipeline_scaling_p4};
   DSP58 #(
     .DSP_MODE      ("INT8" ),
     .USE_SIMD      ("ONE58"),
@@ -781,8 +782,8 @@ module nvfp4_scaled_dot16 (
   DSP58 #(
     .DSP_MODE      ("INT24"),
     .USE_SIMD      ("ONE58"),
-    .AREG          (2      ),
-    .ACASCREG      (2      ),
+    .AREG          (1      ),
+    .ACASCREG      (1      ),
     .BREG          (1      ),
     .BCASCREG      (1      ),
     .INMODEREG     (1      ),
@@ -1242,10 +1243,10 @@ module nvfp4_scaled_dot16 (
   assign pipeline_scaling_scales_1_magnitude = (pipeline_scaling_scales_1_invalid ? 4'b0000 : ((pipeline_scaling_scales_1_exponent == 4'b0000) ? _zz_pipeline_scaling_scales_1_magnitude : (4'b1000 | _zz_pipeline_scaling_scales_1_magnitude_1)));
   assign pipeline_scaling_scales_1_shift = ((pipeline_scaling_scales_1_exponent == 4'b0000) ? 4'b0000 : _zz_pipeline_scaling_scales_1_shift);
   assign pipeline_scaling_mantissa_product = (pipeline_scaling_scales_0_u1 * pipeline_scaling_scales_1_u1);
-  assign pipeline_scaling_scale_dsp_A = {26'd0, _zz_A};
+  assign pipeline_scaling_scale_dsp_A = _zz_A;
   assign pipeline_scaling_scale_dsp_B = _zz_B;
   assign pipeline_scaling_scale_dsp_NEGATE = {2'b00,pipeline_scaling_sign2};
-  assign pipeline_scaling_p4 = pipeline_scaling_scale_dsp_P[19 : 0];
+  assign pipeline_scaling_p4 = pipeline_scaling_scale_dsp_P[47 : 0];
   assign out_data = _zz_out_data;
   assign out_invalid = _zz_out_invalid;
   assign out_valid = _zz_out_valid_2;
@@ -1262,12 +1263,13 @@ module nvfp4_scaled_dot16 (
       pipeline_scaling_scales_1_h1 <= 4'b0000;
       pipeline_scaling_sign1 <= 1'b0;
       pipeline_scaling_invalid1 <= 1'b0;
+      pipeline_scaling_m2 <= 8'h0;
       pipeline_scaling_sign2 <= 1'b0;
       pipeline_scaling_h2 <= 5'h0;
       pipeline_scaling_invalid2 <= 1'b0;
-      pipeline_scaling_h3 <= 5'h0;
+      pipeline_scaling_coarse3 <= 1'b0;
       pipeline_scaling_invalid3 <= 1'b0;
-      pipeline_scaling_h4 <= 5'h0;
+      pipeline_scaling_coarse4 <= 1'b0;
       pipeline_scaling_invalid4 <= 1'b0;
       _zz_out_data <= 48'h0;
       _zz_out_invalid <= 1'b0;
@@ -1309,6 +1311,9 @@ module nvfp4_scaled_dot16 (
         pipeline_scaling_invalid1 <= (pipeline_scaling_scales_0_invalid || pipeline_scaling_scales_1_invalid);
       end
       if(ce) begin
+        pipeline_scaling_m2 <= pipeline_scaling_mantissa_product;
+      end
+      if(ce) begin
         pipeline_scaling_sign2 <= pipeline_scaling_sign1;
       end
       if(ce) begin
@@ -1318,19 +1323,19 @@ module nvfp4_scaled_dot16 (
         pipeline_scaling_invalid2 <= pipeline_scaling_invalid1;
       end
       if(ce) begin
-        pipeline_scaling_h3 <= pipeline_scaling_h2;
+        pipeline_scaling_coarse3 <= pipeline_scaling_h2[4];
       end
       if(ce) begin
         pipeline_scaling_invalid3 <= pipeline_scaling_invalid2;
       end
       if(ce) begin
-        pipeline_scaling_h4 <= pipeline_scaling_h3;
+        pipeline_scaling_coarse4 <= pipeline_scaling_coarse3;
       end
       if(ce) begin
         pipeline_scaling_invalid4 <= pipeline_scaling_invalid3;
       end
       if(ce) begin
-        _zz_out_data <= ($signed(_zz__zz_out_data) <<< pipeline_scaling_h4);
+        _zz_out_data <= (pipeline_scaling_coarse4 ? {pipeline_scaling_p4[31 : 0],16'h0} : pipeline_scaling_p4);
       end
       if(ce) begin
         _zz_out_invalid <= pipeline_scaling_invalid4;

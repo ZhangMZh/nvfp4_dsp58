@@ -7,7 +7,7 @@ and cross-block accumulation remain external. Both modes support II=1 and backpr
 
 - **Exact integer mapping:** Decode each NVFP4 E2M1 value `x` as the signed integer `q = 2*x`, with magnitudes `{0, 1, 2, 3, 4, 6, 8, 12}`. The unscaled output is `Q = sum(q_a*q_b)`, so the E2M1 dot product is exactly `Q/4`.
 - **Four DSP58s for 16 products:** DSP58 provides a native three-product sum mode that DSP48E2 lacks; see [AMD's architecture comparison](https://docs.amd.com/r/en-US/am004-versal-dsp-engine/Differences-from-Previous-Generations). Each group of four feeds unsigned 4-bit magnitudes and product signs (`NEGATE[2:0]`, `INMODEREG=1`) into DSP58 `INT8` dot-product mode for three products, while a 6-input LUT table computes the fourth unsigned product and adds or subtracts it inside the DSP58 ALU through `Z=C`, `ALUMODE` and `CARRYIN`. A two-level fabric adder tree combines the four group sums.
-- **Optional exact E4M3 block scaling:** Decompose each scale into a 4-bit unsigned mantissa, sign and shift, multiply the two mantissas in LUTs (`4x4` unsigned), multiply by `Q` in a fifth `INT24` DSP58 (`NEGATE[0]` applying the combined scale sign), and shift left into an exact signed 48-bit Q27.20 fixed-point result with no rounding loss.
+- **Optional exact E4M3 block scaling:** Decompose each scale into a 4-bit unsigned mantissa, sign and shift, multiply the two mantissas in LUTs (`4x4` unsigned), shift that product left by the low four bits of the combined exponent shift before it enters the `A` port of a fifth `INT24` DSP58 (`NEGATE[0]` applying the combined scale sign, `A <= 225*2^15 < 2^23`), multiply by `Q`, and apply the remaining 0- or 16-bit shift with a single 2:1 select. The result is an exact signed 48-bit Q27.20 fixed-point value with no rounding loss.
 
 ## Interfaces
 
@@ -26,7 +26,7 @@ Configure with `-DBLOCK_SCALING=ON` to select exact E4M3 block scaling (default 
 | Mode | DSP58 | Routed LUT / FF | Input / stream output | Unstalled RTL AXIS / HLS latency |
 | --- | ---: | ---: | --- | --- |
 | OFF | 4 | 125 / 38 | 128 / 16 bits | 2 / 6 clocks |
-| ON | 5 | 254 / 127 | 144 / 64 bits | 5 / 9 clocks |
+| ON | 5 | 209 / 127 | 144 / 64 bits | 5 / 9 clocks |
 
 ## Build and validation
 

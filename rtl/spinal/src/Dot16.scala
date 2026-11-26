@@ -107,29 +107,35 @@ class Dot16(block_scaling: Boolean) extends Component {
             val sign1 = stage(io.in_data(135) ^ io.in_data(143))
             val invalid1 = stage(scales(0).invalid || scales(1).invalid)
 
+            // Unsigned 4x4 mantissa product and combined shift h in [0, 28].
             val mantissa_product = scales(0).u1 * scales(1).u1
             mantissa_product.addAttribute("use_dsp", "no")
+            val m2 = stage(mantissa_product)
             val sign2 = stage(sign1)
             val h2 = stage(scales(0).h1.resize(5) + scales(1).h1.resize(5))
             val invalid2 = stage(invalid1)
 
-            // Unsigned 8-bit scale product enters A (AREG=2); critical-path total enters B (BREG=1).
-            val scale_dsp = new Dsp58(mode = "INT24", areg = 2)
+            // Fine shift h[3:0] is applied to the scale before A (AREG=1):
+            // K = M << h[3:0] <= 225*2^15 < 2^23, inside the unsigned INT24 A range.
+            // The critical-path total enters B (BREG=1).
+            val scale_dsp = new Dsp58(mode = "INT24", areg = 1)
             scale_dsp.connect_control(io.clk, io.rst, io.ce, opmode = 0x005)
-            scale_dsp.io.A := mantissa_product.asBits.resize(34)
+            scale_dsp.io.A := (m2 << h2(3 downto 0)).resize(34).asBits
             scale_dsp.io.B := total.resize(24).asBits
             scale_dsp.io.NEGATE := B(0, 2 bits) ## sign2.asBits
             scale_dsp.io.C := 0
             scale_dsp.io.ALUMODE := 0
             scale_dsp.io.CARRYIN := False
 
-            val h3 = stage(h2)
+            // Only the coarse shift h[4] (0 or 16 bits) remains after the DSP.
+            val coarse3 = stage(h2(4))
             val invalid3 = stage(invalid2)
-            // |Q*K| <= 2304*225 = 518400 < 2^19; signed 20 bits from PREG are exact.
-            val p4 = scale_dsp.io.P(19 downto 0).asSInt
-            val h4 = stage(h3)
+            val p4 = scale_dsp.io.P(47 downto 0)
+            val coarse4 = stage(coarse3)
             val invalid4 = stage(invalid3)
-            io.out_data := stage((p4.resize(48) |<< h4).resize(48))
+            // h[4]=0: |P| <= 2304*225*2^15 < 2^34, so sign-extended P[47:0] is exact.
+            // h[4]=1: h[3:0] <= 12, |P| <= 2304*225*2^12 < 2^31, so P[31:0] is exact.
+            io.out_data := stage(Mux(coarse4, p4(31 downto 0) ## B(0, 16 bits), p4).asSInt)
             io.out_invalid := stage(invalid4)
             io.out_valid := (0 until 3).foldLeft(valid_pipe(1))((valid, _) => stage(valid))
         } else {
