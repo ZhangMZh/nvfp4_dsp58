@@ -6,19 +6,22 @@ import spinal.core._
 /** Versal DSP58 configured as a pipelined INT24 (27x24) multiplier-accumulate cascade.
   *
   * Multiplies signed 27-bit A[26:0] by signed 24-bit B[23:0] with AREG/BREG/PREG = 1,
-  * OPMODEREG = 1, and MREG = 0 (avoiding intra-site MREG->PREG 0.1 ns OOC hold limits),
-  * accumulating into 58-bit P / PCOUT over dedicated PCIN cascades.
-  * ALUMODE is static 0000 (Z + W + X + Y) and port C is unused (CREG = 0).
+  * configurable CREG / OPMODEREG, and MREG = 0 (avoiding intra-site MREG->PREG 0.1 ns OOC
+  * hold limits), accumulating into 58-bit P / PCOUT over dedicated PCIN cascades.
+  * ALUMODE is static 0000 (Z + W + X + Y); port C defaults to 0 unless overridden (`W = C`).
   */
-class Dsp58Mac extends BlackBox {
+class Dsp58Mac(creg: Int = 0, opmodereg: Int = 1) extends BlackBox {
     setDefinitionName("DSP58")
     noIoPrefix()
     addGeneric("DSP_MODE", "INT24")
     addGeneric("USE_SIMD", "ONE58")
     addGeneric("USE_MULT", "MULTIPLY")
-    Seq("AREG", "ACASCREG", "BREG", "BCASCREG", "PREG", "OPMODEREG")
+    Seq("AREG", "ACASCREG", "BREG", "BCASCREG", "PREG")
         .foreach(addGeneric(_, 1))
-    Seq("MREG", "CREG", "ADREG", "DREG", "INMODEREG", "ALUMODEREG", "CARRYINREG", "CARRYINSELREG")
+    addGeneric("OPMODEREG", opmodereg)
+    addGeneric("MREG", 0)
+    addGeneric("CREG", creg)
+    Seq("ADREG", "DREG", "INMODEREG", "ALUMODEREG", "CARRYINREG", "CARRYINSELREG")
         .foreach(addGeneric(_, 0))
 
     val io = new Bundle {
@@ -48,10 +51,10 @@ class Dsp58Mac extends BlackBox {
     }
 
     /** Tie unused inputs and drive clock, clock enables and synchronous resets. */
-    def connect(clk: Bool, rst: Bool, ce: Bool): Unit = {
+    def connect(clk: Bool, rst: Bool, ce: Bool, useC: Boolean = false): Unit = {
         io.CLK := clk
         io.ALUMODE := B"0000"
-        io.C := 0
+        if (!useC) io.C := 0
         io.D := 0
         io.ACIN := 0
         io.BCIN := 0
@@ -71,7 +74,9 @@ class Dsp58Mac extends BlackBox {
 
 object Dsp58Mac {
     // OPMODE = W[8:7] Z[6:4] Y[3:2] X[1:0]; X = M (01), Y = M (01).
-    def headOpmode: Bits = B(0x005, 9 bits)   // Z = 0, W = 0
-    def chainOpmode: Bits = B(0x015, 9 bits)  // Z = PCIN, W = 0
-    def accumOpmode: Bits = B(0x095, 9 bits)  // Z = PCIN, W = P
+    def headOpmode: Bits = B(0x005, 9 bits)         // Z = 0, W = 0
+    def chainOpmode: Bits = B(0x015, 9 bits)        // Z = PCIN, W = 0
+    def accumOpmode: Bits = B(0x095, 9 bits)        // Z = PCIN, W = P
+    def headWithCOpmode: Bits = B(0x185, 9 bits)    // Z = 0, W = C
+    def chainWithCOpmode: Bits = B(0x195, 9 bits)   // Z = PCIN, W = C
 }

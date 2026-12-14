@@ -28,6 +28,8 @@ object Lut62 {
     //   sel = 00 -> 0; sel = 01 -> X[15]; sel = 10 or 11 -> ~X[15].
     // Inputs: I0 = X[15], I1 = even[0], I2 = even[1], I3 = odd[0], I4 = odd[1], I5 = 1.
     val Int2SignPairInitHex = "5555AA0058585858"
+    // Biased variant for Hybrid M+C port C: O5 = ~Y_even[16] (adds +2^16 bias), O6 = Y_odd[16].
+    val Int2BiasedSignPairInitHex = "5555AA00A7A7A7A7"
 
     // W1P58A16_BITNET (ternary w in {-1,0,+1}): 4-input dual-bit encoder with no X[2*b-1] shift
     // input and no 17th sign bit (for |X| <= 32767, w*X = sign_ext24(Y[15:0]) + sel[1] is exact):
@@ -37,4 +39,12 @@ object Lut62 {
     //   O5 = (I2 | I3) & (I0 ^ I3), O6 = (I2 | I3) & (I1 ^ I3).
     // Inputs: I0 = X[2*b], I1 = X[2*b+1], I2 = sel[0], I3 = sel[1], I4 = 0, I5 = 1.
     val TernaryPairInitHex = "33C033C055A055A0"
+    // Biased MSB pair (b = 7, bits 14..15) for Hybrid M+C even row: O5 = Y[14], O6 = ~Y[15] (+2^15 bias).
+    val TernaryBiasedMsbPairInitHex = "CC3FCC3F55A055A0"
+
+    // W1A16_BINARY_G256 LSB pair (bits 0..1) exploiting S+[0] === S-[0]:
+    //   O5 = Y[0] = sp[0] ^ c0 = I0 ^ I3
+    //   O6 = Y[1] = ((c0 ^ c1) ? sm[1] : sp[1]) ^ c0 = ((I3 ^ I4) ? I2 : I1) ^ I3
+    // Inputs: I0 = sp[0], I1 = sp[1], I2 = sm[1], I3 = c0, I4 = c1, I5 = 1.
+    val BinaryLsbPairInitHex = "33F00FCC55AA55AA"
 }
