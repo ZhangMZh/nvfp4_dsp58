@@ -1,34 +1,38 @@
-# Repository Guidelines
+# Hard Rules
 
-## Design and sources
+Binding for every agent and human, whatever the task. Orientation and
+setup: `README.md`; user and developer docs: `docs/src/`.
 
-- Dot16 computes an exact 16-element E2M1 dot product using four DSP58s. Optional E4M3 block scaling adds a fifth; global scaling and cross-block accumulation remain external.
-- Maintain shared hardware in `rtl/spinal/src/`. Never hand-edit `rtl/generated/`; regenerate and commit both families after Scala changes. RTL scoreboards and tool flows are in `rtl/tb/` and `rtl/scripts/`.
-- `hls/` contains the shared C++ API/model/wrapper, tests and Vitis flows. `tests/` contains the independent Python oracle and tests. CMake defines build targets; `build/` is disposable output, not a source directory.
-- `BLOCK_SCALING=OFF` selects `nvfp4_dot16*`; ON selects `nvfp4_scaled_dot16*`. Preserve these public names. Generated RTL needs no mode macro; shared C++ and scoreboards enable scaling by macro presence. Both Python scripts accept `--block-scaling`.
+## Architecture & Source Invariants
 
-## Build and validation
+- Never share an RTL compute core across precisions. Each precision owns its own `<slug>/` slice across `rtl/`, `hls/`, `tests/`, and `docs/<slug>.md`, sharing only low-level primitives (`rtl/spinal/src/common/`, `rtl/tb/common/`, `hls/include/dsp58/bfp16_codec.hpp`, `tests/bfp16_common.py`).
+- Keep precision metadata and strict 1:1 `<slug>` symmetry synchronized across `cmake/PrecisionRegistry.cmake`, `hls/include/dsp58/precision.hpp`, `tests/precision_registry.py`, and all per-precision files (enforced by `tests/test_taxonomy.py`).
+- Never hand-edit `rtl/generated/<slug>/`. Edit `rtl/spinal/src/`, regenerate affected precisions sequentially via `rtl-gen` before running any RTL consumer, and include the regenerated files with the Scala change.
+- Never run `rtl-gen` concurrently with simulation, implementation, or packaging, and never run the same CMake target concurrently inside one build directory.
+- Keep `hls/include/dsp58/` strictly C++14-compatible and follow `.clang-format` for C++. Use four-space indentation and descriptive `snake_case` (PascalCase for Scala classes).
+- Keep Python `unittest` oracles and RTL/HLS scoreboards independent of the implementation; never weaken exhaustive/boundary coverage, steady input `II=1`, fixed latencies (`NVFP4_BLOCK16`: 5/7/9; `W2A16_GPTQ_G128` and `W1P58A16_BITNET`: 9/11/13 clocks), or `0` SRL LUTs on A16 datapaths.
+- Distribute project-owned code under `LICENSE` with SPDX headers. Never relabel third-party or AMD-generated files as MIT; preserve original notices and verify redistribution terms before shipping IP archives.
 
-Use CMake 3.20+, Python 3.9+ and Ninja. Source licensed Vivado/Vitis 2025.1 with UNISIM before configuring hardware flows; HLS paths must not contain spaces. RTL generation additionally requires JDK 21 and sbt 1.10.2; Scala/SpinalHDL versions are pinned in `rtl/spinal/`.
+## Verification & Reporting
 
-```sh
-cmake -S . -B build -G Ninja -DBLOCK_SCALING=OFF
-ctest --test-dir build --output-on-failure
-cmake --build build --target rtl-sim-core hls-csim --parallel 2  # Quick functional checks
-cmake --build build --target rtl-sim hls-cosim --parallel 2    # All interfaces and C/RTL integration
-cmake --build build --target rtl-impl --parallel 2             # Routed timing/resources
-cmake --build build --target rtl-ip hls-ip --parallel 2        # IP export
-cmake --build build --target ip-check                         # Relocation/import, including routing
-cmake --build build --target dist                             # Source archive
-```
+- Run checks relevant to the change across every affected precision.
+- Include routed timing/resource evidence (`rtl-impl` and/or `ip-check`) for any datapath, timing, or interface change, and verify stalls, bubbles, CE pauses, reset (including mid-group reset for A16), and draining for interface changes.
+- Always report exact commands executed, results, and any skipped checks; include tool version, target part, and clock period for hardware results.
 
-Use separate build directories for OFF/ON or device/clock variants (`-DPART=...`, `-DCLOCK_NS=...`). After Scala edits, run `rtl-gen` sequentially in both configurations before any RTL consumers. Never run generation alongside simulation/implementation/packaging, or the same target concurrently in one directory. Hardware targets replace their previous outputs; ordinary builds do not run them.
+## Commit Convention
 
-## Changes and checks
+- Use Conventional Commits: `<type>(<scope>): <imperative lowercase summary>` (subject <= 72 chars, no trailing period).
+- Allowed types: `feat`, `fix`, `perf`, `refactor`, `test`, `build`, `docs`, `chore`.
+- Preferred scopes: precision slug (`nvfp4_block16`, `w2a16_gptq_g128`, `w1p58a16_bitnet`), layer (`rtl`, `hls`, `tests`, `build`, `docs`), or omit scope for repo-wide changes.
+- Keep each commit focused on one logical change; always commit regenerated `rtl/generated/<slug>/` files together with the `rtl/spinal/src/` edit that produced them.
+- Never commit or include in `dist` any build outputs (`build*/`), caches, `experiments/`, Vivado/Vitis logs/journals, or proprietary AMD files.
 
-- Use four-space indentation and descriptive `snake_case`; Scala classes use PascalCase. Follow `.clang-format` for C++ and adjacent conventions elsewhere. Preserve SPDX and third-party notices.
-- Keep Python `unittest` tests and RTL/HLS scoreboards independent of the implementation. Preserve exhaustive E2M1 pairs at every position, signed zeros, extrema and seeded random cases; scaled coverage also includes all E4M3 byte pairs and NaN/invalid handling.
-- Verify stalls, bubbles, CE pauses, reset and draining for interface changes. Preserve II=1 and OFF/ON latencies: native 2/5, registered integration 4/7, HLS 6/9 clocks. Scaled results remain exact signed 48-bit values with 20 fractional bits; stream bit 48 is invalid and bits 63:49 are zero.
-- Run checks relevant to the change in both modes; include routed timing/resource evidence for datapath or timing changes. Report commands, results and skipped checks; include tool version, part and clock for hardware results.
-- Update README when public behavior or commands change. Use concise Conventional Commit subjects and include generated RTL with Scala changes. Exclude other build outputs, caches and proprietary AMD files from commits/source distributions.
-- Distribute project-owned code with `LICENSE`. Do not relabel third-party or AMD-generated files as MIT; preserve their notices and check applicable redistribution terms before shipping IP archives.
+## Process
+
+- Ask when unsure — never silently decide. Report blockers; no
+  workarounds.
+- Occam's Razor: the simplest mechanism meeting the contract; never
+  multiply types, passes, crates, tests, or docs; delete speculative
+  generality on sight.
+- Never widen the plan: out-of-scope work is a blocker to report, not an
+  invitation.

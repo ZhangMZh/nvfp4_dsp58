@@ -1,106 +1,96 @@
-# NVFP4 Dot16 on Versal DSP58
+# Low-Bit Quantization Kernels on Versal DSP58 (`dsp58_lowbit`)
 
-Exact 16-element E2M1 dot product, with optional E4M3 block scaling. Global scaling
-and cross-block accumulation remain external. Both modes support II=1 and backpressure.
+Exact Versal DSP58 dot-product and low-bit matrix-vector arithmetic primitives with unified precision naming, strict per-precision RTL/HLS/test separation, explicit scale-sharing granularity metadata, AXI4-Stream / FIFO RTL wrappers, Vitis HLS DATAFLOW blackbox integration, and independent pure-Python oracles. Quantization formats and numerical results are aligned with Humming.
 
-## Design
+## Supported Precisions
 
-- **Exact integer mapping:** Decode each NVFP4 E2M1 value `x` as the signed integer `q = 2*x`, with magnitudes `{0, 1, 2, 3, 4, 6, 8, 12}`. The unscaled output is `Q = sum(q_a*q_b)`, so the E2M1 dot product is exactly `Q/4`.
-- **Four DSP58s for 16 products:** DSP58 provides a native three-product sum mode that DSP48E2 lacks; see [AMD's architecture comparison](https://docs.amd.com/r/en-US/am004-versal-dsp-engine/Differences-from-Previous-Generations). Each group of four feeds unsigned 4-bit magnitudes and product signs (`NEGATE[2:0]`, `INMODEREG=1`) into DSP58 `INT8` dot-product mode for three products, while a 6-input LUT table computes the fourth unsigned product and adds or subtracts it inside the DSP58 ALU through `Z=C`, `ALUMODE` and `CARRYIN`. A two-level fabric adder tree combines the four group sums.
-- **Optional exact E4M3 block scaling:** Decompose each scale into a 4-bit unsigned mantissa, sign and shift, multiply the two mantissas in LUTs (`4x4` unsigned), shift that product left by the low four bits of the combined exponent shift before it enters the `A` port of a fifth `INT24` DSP58 (`NEGATE[0]` applying the combined scale sign, `A <= 225*2^15 < 2^23`), multiply by `Q`, and apply the remaining 0- or 16-bit shift with a single 2:1 select. The result is an exact signed 48-bit Q27.20 fixed-point value with no rounding loss.
+Select a precision at configure time with `-DPRECISION=<NAME>`. Each precision defines synchronized compile-time macros (`DSP58_PRECISION_<NAME>`, `DSP58_PRECISION_ID`, `DSP58_WEIGHT_BITS`, `DSP58_ACT_BITS`, `DSP58_WEIGHT_SCALE_GROUP_SIZE`, `DSP58_ACT_SCALE_GROUP_SIZE`, `DSP58_COMPUTE_GROUP_SIZE`, `DSP58_INLINE_BLOCK_SCALING`, `DSP58_WEIGHT_SCALE_PER_TENSOR`) across [PrecisionRegistry.cmake](cmake/PrecisionRegistry.cmake), [precision.hpp](hls/include/dsp58/precision.hpp), and [precision_registry.py](tests/precision_registry.py).
 
-## Interfaces
+| `-DPRECISION` | Slug (`<slug>`) | Weights | Activations | Weight / Act Scale Group | Compute Group | Inline Scaling | Architecture & Metrics |
+| --- | --- | --- | --- | --- | ---: | :---: | --- |
+| `NVFP4_BLOCK16` | `nvfp4_block16` | E2M1 (4b) | E2M1 (4b) | `16` (E4M3) / `16` (E4M3) | `16` | Yes | [docs/nvfp4_block16.md](docs/nvfp4_block16.md) |
+| `W2A16_GPTQ_G128` | `w2a16_gptq_g128` | INT2 `{-2,-1,0,+1}` (2b) | BF16 -> BFP-16 (16b) | `128` (BF16) / `128` (`E_g`) | `128` | No | [docs/w2a16_gptq_g128.md](docs/w2a16_gptq_g128.md) |
+| `W1P58A16_BITNET` | `w1p58a16_bitnet` | Ternary `{-1,0,+1}` (1.58b) | BF16 -> BFP-16 (16b) | `0` (per-tensor BF16) / `128` (`E_g`) | `128` | No | [docs/w1p58a16_bitnet.md](docs/w1p58a16_bitnet.md) |
 
-| Unscaled module/function | Scaled module/function | Reset | Role |
-| --- | --- | --- | --- |
-| `nvfp4_dot16` | `nvfp4_scaled_dot16` | `rst` (active-high) | Datapath with clock enable and input/output valid |
-| `nvfp4_dot16_axis` | `nvfp4_scaled_dot16_axis` | `ap_rst` (active-high) | RTL AXI4-Stream interface to the datapath |
-| `nvfp4_dot16_rtl` | `nvfp4_scaled_dot16_rtl` | `ap_rst` (active-high) | FIFO interface for HLS RTL blackbox integration |
-| `nvfp4_dot16_hls` | `nvfp4_scaled_dot16_hls` | `ap_rst_n` (active-low) | HLS DATAFLOW AXI4-Stream integration of the RTL blackbox |
+`0` (`dsp58::kScalePerTensor` / `SCALE_PER_TENSOR`) denotes per-tensor / per-channel (full-`K`) scaling rather than sub-`K` grouping.
 
-- **Input packing:** Low nibble is element 0 (`a[63:0]` in bits `63:0`, `b[63:0]` in bits `127:64`; scaled mode adds `scale_a` in bits `135:128` and `scale_b` in bits `143:136`).
-- **Output format:** Unscaled stream sign-extends 13-bit signed `Q` to 16 bits (`dot = Q / 4`). Scaled stream places the exact signed 48-bit result (`dot * 2^20`) in bits `47:0`, `invalid` in bit `48` (set with zeroed result when either E4M3 scale is NaN `0x7f`/`0xff`), and zeros in bits `63:49`.
+### Routed Versal V80 Summary
 
-Configure with `-DBLOCK_SCALING=ON` to select exact E4M3 block scaling (default OFF). Routed resources below are for `nvfp4_*dot16_axis` on Versal V80 (`xcv80-lsva4737-2MHP-e-S`, Vivado 2025.1, 300 MHz):
+Out-of-context routed results for `<slug>_axis` on `xcv80-lsva4737-2MHP-e-S` (Vivado/Vitis 2025.1, `0.1 ns` setup/hold uncertainty, `0` SRL LUTs, `0` BRAM/URAM):
 
-| Mode | DSP58 | Routed LUT / FF | Input / stream output | Unstalled RTL AXIS / HLS latency |
-| --- | ---: | ---: | --- | --- |
-| OFF | 4 | 125 / 38 | 128 / 16 bits | 2 / 6 clocks |
-| ON | 5 | 209 / 127 | 144 / 64 bits | 5 / 9 clocks |
+| Precision (`<slug>_axis`) | Clock (ns / MHz) | DSP58 | Routed LUT / FF | Setup / Hold Slack (ns) | Input / Output Widths | Unstalled Latency (Core / Int / HLS) |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| `NVFP4_BLOCK16` | `3.333333` / 300 | 5 | 210 / 127 | `+0.638` / `+0.010` | `144` / `64` bits | `5` / `7` / `9` clocks (`II=1`) |
+| `W2A16_GPTQ_G128` | `4.0` / 250 | 64 | 3,445 / 7,365 | `+0.508` / `0.000` | `512 + 512` / `192` bits | `9` / `11` / `13` clocks (pkt `II=1`, grp `II=4`) |
+| `W1P58A16_BITNET` | `4.0` / 250 | 64 | 3,317 / 7,365 | `+0.953` / `0.000` | `512 + 512` / `192` bits | `9` / `11` / `13` clocks (pkt `II=1`, grp `II=4`) |
 
-## Build and validation
+## Directory Layout
 
-```sh
-cmake -S . -B build -G Ninja -DBLOCK_SCALING=OFF
-# For scaling, use a separate directory and -DBLOCK_SCALING=ON.
-# Override the device/clock with -DPART=... -DCLOCK_NS=... .
+Every active precision `<slug>` follows a strict 1:1 layout enforced by [test_taxonomy.py](tests/test_taxonomy.py):
 
-# Quick checks: Python, direct-core RTL simulation, HLS C simulation
-ctest --test-dir build --output-on-failure
-cmake --build build --target rtl-sim-core hls-csim --parallel 2
+- `cmake/`: `PrecisionRegistry.cmake` (single source of truth), `Config.cmake.in`, `RunTool.cmake`, `CheckIP.cmake`, `Dist.cmake`.
+- `docs/`: Per-precision architecture notes (`<slug>.md`) and Vivado/HLS integration guide ([integration.md](docs/integration.md)).
+- `rtl/spinal/src/`: Shared primitive wrappers (`common/{Dsp58,Dsp58Simd,Lut62}.scala`), per-precision cores (`<slug>/*.scala`), and `Generate.scala`.
+- `rtl/generated/<slug>/`: Checked-in SystemVerilog (`<slug>_core.sv`, `<slug>_axis.sv`, `<slug>_rtl.sv`). Never hand-edit.
+- `rtl/tb/`: Shared `common/{axis_fifo2.sv,tb_dsp58_simd_smoke.sv}` and per-precision `<slug>/{fixture.sv,tb_core.sv,tb_stream.sv}`.
+- `rtl/scripts/`: Shared generation, XSim simulation, Vivado OOC implementation, IP packaging, and relocated IP verification scripts.
+- `hls/include/dsp58/`: C++14 headers (`precision.hpp`, `bfp16_codec.hpp`, `<slug>.hpp`).
+- `hls/`: Per-precision `src/<slug>/{model.cpp,top.cpp}`, `tb/<slug>/test.cpp`, `scripts/<slug>.json.in`, and shared `scripts/{run.cmake,run.tcl}`.
+- `tests/`: `precision_registry.py`, `test_taxonomy.py`, `bfp16_common.py`, and per-precision pure-Python independent oracles `<slug>/{reference.py,test_reference.py}`.
+- `build*/`: Disposable out-of-source build directories (ignored by Git and `dist`).
 
-# Additional checks (run as needed)
-cmake --build build --target rtl-sim --parallel 2   # Core, AXIS, FIFO, integration
-cmake --build build --target hls-synth              # HLS synthesis
-cmake --build build --target hls-cosim              # C/RTL + external AXIS simulation
-cmake --build build --target rtl-impl --parallel 2  # Place/route and timing
-```
+## Prerequisites
 
-Checked-in RTL is ready to use. After editing `rtl/spinal/src/`, run
-`cmake --build build --target rtl-gen` in each OFF/ON configuration to update
-both families. Generation requires JDK 21 and sbt 1.10.2 (`-DSBT=/path/to/sbt` if needed).
+- **Core / Python tests:** CMake 3.20+, Python 3.9+ (stdlib only), and Ninja.
+- **Hardware simulation, implementation, HLS, and IP flows:** Licensed AMD Vivado/Vitis 2025.1 with UNISIM sourced in the environment before configuring; repository and build paths used by Vitis HLS must not contain spaces.
+- **RTL regeneration (`rtl-gen`):** JDK 21 and sbt 1.10.2 (Scala 2.13.14 and SpinalHDL 1.15.0 are pinned in `rtl/spinal/`). Checked-in SystemVerilog under `rtl/generated/` is ready to use without sbt.
 
-## IP export and integration
+## Build and Testing
 
-### Vivado Block Design
+Use separate out-of-source build directories per precision or device/clock variant (`-DPRECISION=...`, `-DPART=...`, `-DCLOCK_NS=...`, `-DINTERNAL_CREG=ON|OFF`):
 
 ```sh
-cmake --build build --target rtl-ip hls-ip --parallel 2
-# Optional relocated-package validation, including place/route:
-cmake --build build --target ip-check --parallel 2
+cmake -S . -B build-nvfp4  -G Ninja -DPRECISION=NVFP4_BLOCK16
+cmake -S . -B build-w2a16  -G Ninja -DPRECISION=W2A16_GPTQ_G128
+cmake -S . -B build-bitnet -G Ninja -DPRECISION=W1P58A16_BITNET
+
+# 1. Pure-Python taxonomy, directory symmetry, and independent oracle unit tests
+ctest --test-dir build-nvfp4 --output-on-failure
+
+# 2. Quick functional checks (direct core RTL sim + HLS C-sim)
+cmake --build build-nvfp4 --target rtl-sim-core hls-csim --parallel 2
+
+# 3. Full RTL simulation (includes rtl-sim-smoke for A16) and HLS C/RTL cosim
+cmake --build build-nvfp4 --target rtl-sim hls-cosim --parallel 2
+
+# 4. Routed out-of-context timing and resource implementation
+cmake --build build-nvfp4 --target rtl-impl --parallel 2
 ```
 
-Archive paths are relative to the build directory:
+### Verification Coverage
 
-| Mode | IP package | Archive | IP to add |
-| --- | --- | --- | --- |
-| OFF | RTL AXI4-Stream IP | `rtl-ip/nvfp4_dot16_axis.zip` | `nvfp4_dot16_axis` |
-| ON | RTL AXI4-Stream IP | `rtl-ip/nvfp4_scaled_dot16_axis.zip` | `nvfp4_scaled_dot16_axis` |
-| OFF | HLS DATAFLOW AXI4-Stream IP | `hls-ip/project/solution/impl/ip/nvfp4_org_hls_nvfp4_dot16_hls_1_0.zip` | `nvfp4_dot16_hls` |
-| ON | HLS DATAFLOW AXI4-Stream IP | `hls-ip/project/solution/impl/ip/nvfp4_org_hls_nvfp4_scaled_dot16_hls_1_0.zip` | `nvfp4_scaled_dot16_hls` |
+- **`ctest` (`taxonomy` + `reference`):** Validates cross-layer precision metadata and `<slug>` symmetry plus independent Python oracles (exhaustive NVFP4 E2M1 pairs, signed zeros, extrema, all 65,536 E4M3 scale pairs, NaN/invalid handling; exhaustive 65,536-pattern BF16 window, exhaustive 65,535-value BitNet ternary `LUT6_2` + sign-extension proof, offset-binary `uint2` / BitNet code validation, lane isolation, and 24-bit modular wrap).
+- **`rtl-sim` & `hls-cosim`:** Covers native core (`rtl-sim-core`), AXI4-Stream (`rtl-sim-axis`), FIFO (`rtl-sim-fifo`), integration fixture (`rtl-sim-integration`), UNISIM `DSP58 TWO24` smoke (`rtl-sim-smoke` for A16), HLS C-sim (`hls-csim`), and Vitis HLS random-stall cosim + external SystemVerilog scoreboard (`hls-cosim`), including stalls, bubbles, CE pauses, resets (including mid-group reset for A16), and draining.
+- **`rtl-impl`:** Verifies routed timing closure (`0.1 ns` setup/hold uncertainty), exact DSP58 counts/modes, `0` SRL LUTs (A16), `0` BRAM/URAM, and positive boundary interface slacks across standalone `_axis` and `_fixture` builds.
 
-Unzip the selected archive, then register the directory containing `component.xml`
-in the Vivado project's IP repository:
+### Regenerating RTL
 
-```tcl
-set_property ip_repo_paths [list /path/to/unpacked_ip] [current_project]
-update_ip_catalog
+After editing `rtl/spinal/src/`, run `rtl-gen` **sequentially** across affected precisions before invoking any RTL consumer (never run generation alongside simulation, implementation, or packaging, or run the same target concurrently inside one build directory):
+
+```sh
+cmake --build build-nvfp4  --target rtl-gen
+cmake --build build-w2a16  --target rtl-gen
+cmake --build build-bitnet --target rtl-gen
 ```
 
-In Block Design, use **Add IP**, select the exported IP, and connect its clock,
-reset and input/output AXI streams. Match reset polarity and stream widths to the
-interface table.
+## IP Export, Integration, and Distribution
 
-### Reuse inside an HLS design
-
-Run `hls-csim` to generate the descriptor for the selected mode:
-
-| Mode | Descriptor | Function to call |
-| --- | --- | --- |
-| OFF | `build/hls-csim/nvfp4_dot16.json` | `nvfp4_dot16_rtl` |
-| ON | `build/hls-csim/nvfp4_scaled_dot16.json` | `nvfp4_scaled_dot16_rtl` |
-
-Include `hls/include/nvfp4_dot16.hpp` and register the descriptor:
-
-```tcl
-# OFF:
-add_files -blackbox /path/to/build/hls-csim/nvfp4_dot16.json
-# ON (use instead of the line above):
-add_files -blackbox /path/to/build/hls-csim/nvfp4_scaled_dot16.json
+```sh
+cmake --build <build-dir> --target rtl-ip hls-ip --parallel 2  # Package RTL & HLS IP zips
+cmake --build <build-dir> --target ip-check --parallel 2       # Relocated IP import + routed check
+cmake --build <build-dir> --target dist                        # Clean source archive (dsp58_lowbit-source.tar.gz)
 ```
 
-Add `hls/include` to the include path and call the function above using
-internal `hls::stream` channels; see [top.cpp](hls/src/top.cpp) for the DATAFLOW
-integration.
+For Vivado Block Design IP import steps, archive tables, and reusing `<slug>_rtl` blackboxes inside downstream Vitis HLS `DATAFLOW` projects, see [docs/integration.md](docs/integration.md).
 
 [MIT License](LICENSE).
