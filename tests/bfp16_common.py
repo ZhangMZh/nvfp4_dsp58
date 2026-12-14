@@ -57,10 +57,10 @@ def rne_signed_double(value: float) -> int:
     return -q if neg else q
 
 
-def bfp16_quantize_group(bf16_bits):
-    """Convert one 128-element BF16 group to (X[128], E_g, invalid)."""
-    if len(bf16_bits) != GROUP:
-        raise ValueError(f"Expected {GROUP} BF16 elements, got {len(bf16_bits)}")
+def bfp16_quantize_group(bf16_bits, group_size: int = GROUP):
+    """Convert one BFP-16 group (default 128 elements) to (X[group_size], E_g, invalid)."""
+    if len(bf16_bits) != group_size:
+        raise ValueError(f"Expected {group_size} BF16 elements, got {len(bf16_bits)}")
     e_group = 0
     invalid = False
     for raw in bf16_bits:
@@ -73,9 +73,9 @@ def bfp16_quantize_group(bf16_bits):
             if e_eff > e_group:
                 e_group = e_eff
     if invalid:
-        return [0] * GROUP, 0, True
+        return [0] * group_size, 0, True
     if e_group == 0:
-        return [0] * GROUP, 0, False
+        return [0] * group_size, 0, False
     out = []
     for raw in bf16_bits:
         sign = (raw >> 15) & 1
