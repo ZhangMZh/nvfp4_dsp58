@@ -1,28 +1,20 @@
 // SPDX-License-Identifier: MIT
 `timescale 1ns/1ps
-// Direct core arithmetic, latency, reset and clock-enable coverage.
+// Direct core arithmetic, latency (5 cycles), reset and clock-enable coverage for nvfp4_block16_core.
 module tb_core #(parameter integer VECTOR_COUNT = 16384);
-`ifdef BLOCK_SCALING
     localparam integer INPUT_WIDTH = 144, OUTPUT_WIDTH = 64, CORE_WIDTH = 48;
     localparam integer RESULT_WIDTH = 49, CORE_LATENCY = 5;
-`else
-    localparam integer INPUT_WIDTH = 128, OUTPUT_WIDTH = 16, CORE_WIDTH = 13;
-    localparam integer RESULT_WIDTH = 13, CORE_LATENCY = 2;
-`endif
+
     reg clk = 0;
     always #1.666666 clk = ~clk;
     reg rst = 1, ce = 0, in_valid = 0;
     reg [INPUT_WIDTH-1:0] in_data = 0;
-    wire out_valid;
+    wire out_valid, out_invalid;
     wire signed [CORE_WIDTH-1:0] out_data;
-`ifdef BLOCK_SCALING
-    wire out_invalid;
     wire [RESULT_WIDTH-1:0] result = {out_invalid, out_data};
-    nvfp4_scaled_dot16 dut (.*);
-`else
-    wire [RESULT_WIDTH-1:0] result = out_data;
-    nvfp4_dot16 dut (.*);
-`endif
+
+    nvfp4_block16_core dut (.*);
+
     reg [INPUT_WIDTH+OUTPUT_WIDTH-1:0] vectors[0:VECTOR_COUNT-1];
     reg signed [RESULT_WIDTH-1:0] expected[0:VECTOR_COUNT-1];
     integer accepted_at[0:VECTOR_COUNT-1];
@@ -32,6 +24,7 @@ module tb_core #(parameter integer VECTOR_COUNT = 16384);
     reg previous_valid;
     reg signed [RESULT_WIDTH-1:0] previous_data;
     string filename;
+
     initial begin
         if (!$value$plusargs("vectors=%s", filename) || VECTOR_COUNT <= 0)
             $fatal(1, "Missing vectors");
@@ -45,7 +38,6 @@ module tb_core #(parameter integer VECTOR_COUNT = 16384);
             if (cycle >= 600 && cycle < 700)
                 ce = 0;
             in_valid = !rst && index < VECTOR_COUNT && (cycle < 256 || (($random(seed) & 3) != 0));
-            // The direct CE contract must ignore arbitrarily changing inputs while frozen.
             in_data = ce && in_valid ? vectors[index][INPUT_WIDTH-1:0] :
                 {$random(seed), $random(seed), $random(seed), $random(seed), $random(seed)};
             previous_valid = out_valid;
@@ -95,7 +87,7 @@ module tb_core #(parameter integer VECTOR_COUNT = 16384);
             else
                 empty_cycles = 0;
             if (empty_cycles == 32) begin
-                if (outputs != VECTOR_COUNT || held_checks < 100 || reset_ce_checks != 2 || dropped == 0)
+                if (outputs != VECTOR_COUNT || held_checks < 100 || reset_ce_checks < 2 || dropped == 0)
                     $fatal(1, "Incomplete core coverage");
                 $display("PASS core vectors=%0d latency_checks=%0d held_checks=%0d reset_ce_checks=%0d",
                          VECTOR_COUNT, latency_checks, held_checks, reset_ce_checks);

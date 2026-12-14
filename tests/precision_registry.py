@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+"""Canonical precision taxonomy shared across tests and tools."""
+
+from dataclasses import dataclass
+
+
+SCALE_PER_TENSOR = 0
+
+
+@dataclass(frozen=True)
+class PrecisionSpec:
+    name: str
+    slug: str
+    precision_id: int
+    weight_bits: int
+    act_bits: int
+    weight_scale_group_size: int
+    act_scale_group_size: int
+    compute_group_size: int
+    inline_block_scaling: bool
+    weight_scale_per_tensor: bool
+
+
+PRECISIONS = {
+    "NVFP4_BLOCK16": PrecisionSpec(
+        name="NVFP4_BLOCK16",
+        slug="nvfp4_block16",
+        precision_id=10416,
+        weight_bits=4,
+        act_bits=4,
+        weight_scale_group_size=16,
+        act_scale_group_size=16,
+        compute_group_size=16,
+        inline_block_scaling=True,
+        weight_scale_per_tensor=False,
+    ),
+}

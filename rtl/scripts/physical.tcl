@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Shared OOC implementation and physical acceptance gates, after synthesis.
-proc dot16_implement {output period {scaled 0}} {
+proc dsp58_implement {output period dsp_int8 dsp_int24_one58 dsp_int24_two24 require_zero_srl} {
     create_clock -name ap_clk -period $period [get_ports ap_clk]
     set_clock_uncertainty -setup 0.1 [get_clocks ap_clk]
     set_clock_uncertainty -hold 0.1 [get_clocks ap_clk]
@@ -33,11 +33,16 @@ proc dot16_implement {output period {scaled 0}} {
         error "Incomplete routing"
     }
 
+    set expected_total [expr {$dsp_int8 + $dsp_int24_one58 + $dsp_int24_two24}]
     set dsps [get_cells -quiet -hier -filter {REF_NAME == DSP58}]
     set int8_count [llength [get_cells -quiet -hier -filter {REF_NAME == DSP58 && DSP_MODE == INT8}]]
-    set int24_count [llength [get_cells -quiet -hier -filter {REF_NAME == DSP58 && DSP_MODE == INT24}]]
-    if {[llength $dsps] != 4 + $scaled || $int8_count != 4 || $int24_count != $scaled} {
-        error "Expected 4 INT8 and $scaled INT24 DSP58s, got $int8_count INT8 / $int24_count INT24"
+    set int24_one58_count [llength [get_cells -quiet -hier -filter {REF_NAME == DSP58 && DSP_MODE == INT24 && USE_SIMD == ONE58}]]
+    set int24_two24_count [llength [get_cells -quiet -hier -filter {REF_NAME == DSP58 && DSP_MODE == INT24 && USE_SIMD == TWO24 && USE_MULT == NONE}]]
+    if {[llength $dsps] != $expected_total ||
+        $int8_count != $dsp_int8 ||
+        $int24_one58_count != $dsp_int24_one58 ||
+        $int24_two24_count != $dsp_int24_two24} {
+        error "Expected DSP58 ($dsp_int8 INT8, $dsp_int24_one58 INT24/ONE58, $dsp_int24_two24 INT24/TWO24/NONE), got ([llength $dsps] total: $int8_count / $int24_one58_count / $int24_two24_count)"
     }
     if {[llength [get_cells -quiet -hier -filter {REF_NAME == DSPFP32 || REF_NAME =~ RAMB* || REF_NAME =~ URAM*}]]} {
         error "Unexpected extra DSP or block memory"
@@ -53,7 +58,13 @@ proc dot16_implement {output period {scaled 0}} {
     if {![regexp {\| CLB LUTs\*? +\| +([0-9]+)} $utilization -> luts]} {
         error "Missing physical LUT count"
     }
+    set srl_luts 0
+    regexp {\|   LUT as Shift Register +\| +([0-9]+)} $utilization -> srl_luts
+    if {$require_zero_srl && $srl_luts != 0} {
+        error "Expected 0 SRL LUTs, got $srl_luts"
+    }
     puts $metrics "LUT\t$luts"
+    puts $metrics "LUT_SRL\t$srl_luts"
     puts $metrics "FF\t[llength [get_cells -quiet -hier -filter {REF_NAME =~ FD*}]]"
     set timing_ok 1
     foreach {kind delay} {setup max hold min} {

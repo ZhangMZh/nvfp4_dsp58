@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-package nvfp4
+package dsp58.common
 
 import spinal.core._
 

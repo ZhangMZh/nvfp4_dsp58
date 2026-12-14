@@ -3,14 +3,16 @@ include("${CONFIG}")
 require_tool(SBT)
 set(work "${BUILD}/rtl-gen")
 prepare_work("${work}")
-# sbt needs the Scala project as its cwd; keep its log under the build tree.
-set(modules ${RTL_FAMILY} ${RTL_FAMILY}_axis ${RTL_FAMILY}_rtl)
-set(options "")
-if(BLOCK_SCALING)
-    set(options " --block-scaling")
+set(modules ${PRECISION_SLUG}_core ${PRECISION_SLUG}_axis ${PRECISION_SLUG}_rtl)
+set(extra "")
+if(HAS_CREG_OPTION AND INTERNAL_CREG)
+    set(extra " --internal-creg")
 endif()
-run_tool("${ROOT}/rtl/spinal" "${work}/generate" DOT16_GENERATION_PASS
-    "${SBT}" "runMain nvfp4.Generate \"${work}/hdl\"${options}")
+# sbt needs the Scala project as its cwd; keep its log under the build tree.
+run_tool("${ROOT}/rtl/spinal" "${work}/generate" DSP58_GENERATION_PASS
+    "${SBT}" -batch "runMain dsp58.Generate \"${work}/hdl\" --precision ${PRECISION_SLUG}${extra}")
+file(MAKE_DIRECTORY "${ROOT}/rtl/generated/${PRECISION_SLUG}")
 foreach(name IN LISTS modules)
-    configure_file("${work}/hdl/${name}.sv" "${ROOT}/rtl/generated/${name}.sv" COPYONLY)
+    configure_file("${work}/hdl/${name}.sv"
+        "${ROOT}/rtl/generated/${PRECISION_SLUG}/${name}.sv" COPYONLY)
 endforeach()

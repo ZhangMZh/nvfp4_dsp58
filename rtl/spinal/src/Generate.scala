@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: MIT
-package nvfp4
+package dsp58
 
+import dsp58.nvfp4_block16.{Nvfp4Block16Axis, Nvfp4Block16Fifo}
 import spinal.core._
 import java.nio.file.{Files, Paths}
 
 object Generate {
     def main(args: Array[String]): Unit = {
-        require(args.length == 1 || (args.length == 2 && args(1) == "--block-scaling"),
-            "Usage: nvfp4.Generate OUTPUT_DIRECTORY [--block-scaling]")
-        val block_scaling = args.length == 2
-        val family = if (block_scaling) "nvfp4_scaled_dot16" else "nvfp4_dot16"
+        require(args.length >= 3 && args(1) == "--precision",
+            "Usage: dsp58.Generate OUTPUT_DIRECTORY --precision <nvfp4_block16> [--internal-creg]")
         val output = Paths.get(args(0)).toAbsolutePath
+        val slug = args(2).toLowerCase
+        val extra = args.drop(3).toSet
+        require(extra.subsetOf(Set("--internal-creg")),
+            s"Unknown generator flags: ${(extra -- Set("--internal-creg")).mkString(", ")}")
+        val internalCreg = extra.contains("--internal-creg")
+        require(!internalCreg,
+            "--internal-creg is not valid for nvfp4_block16")
+
+        Files.createDirectories(output)
         val config = SpinalConfig(
             targetDirectory = output.toString,
             oneFilePerComponent = true,
@@ -19,15 +27,22 @@ object Generate {
             genLineComments = false,
             rtlHeader = "SPDX-License-Identifier: MIT\nGenerated from rtl/spinal/; edit Scala and run cmake --build <build-dir> --target rtl-gen."
         )
-        // Elaborate only the selected mode; each family has distinct module/file names.
-        config.generateSystemVerilog(new Dot16Axis(block_scaling))
-        config.generateSystemVerilog(new Dot16Fifo(block_scaling))
-        Seq(s"$family.sv", s"${family}_axis.sv", s"${family}_rtl.sv").foreach { name =>
+
+        slug match {
+            case "nvfp4_block16" =>
+                config.generateSystemVerilog(new Nvfp4Block16Axis)
+                config.generateSystemVerilog(new Nvfp4Block16Fifo)
+            case other =>
+                throw new IllegalArgumentException(s"Unsupported precision slug: $other")
+        }
+
+        Seq(s"${slug}_core.sv", s"${slug}_axis.sv", s"${slug}_rtl.sv").foreach { name =>
             val path = output.resolve(name)
             val content = Files.readString(path)
             Files.writeString(path, content.linesIterator.map(_.stripTrailing).mkString("", "\n", "\n"))
         }
         println(s"Generation runtime: Java ${System.getProperty("java.version")}, Scala ${util.Properties.versionNumberString}")
-        println("DOT16_GENERATION_PASS")
+        println(s"Generated precision=$slug internalCreg=$internalCreg")
+        println("DSP58_GENERATION_PASS")
     }
 }

@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: MIT
-"""Independent arithmetic oracle; no AMD tools or Python packages required."""
+"""Independent arithmetic oracle for NVFP4_BLOCK16 (E2M1 x E2M1 with inline E4M3 block-16 scaling).
+
+No AMD tools or third-party Python packages required.
+"""
 
 from fractions import Fraction
+from pathlib import Path
 import random
 
 
@@ -21,12 +25,10 @@ def packet(a, b):
     return sum(x << (4 * i) for i, x in enumerate(a + b))
 
 
-def vectors():
-    # Repeated full blocks exercise maximum magnitude and signed zero.
+def base_vectors():
     for x in range(16):
         for y in range(16):
             yield [x] * 16, [y] * 16
-    # Every code pair in every physical multiplier position, with other terms zero.
     for position in range(16):
         for x in range(16):
             for y in range(16):
@@ -44,7 +46,7 @@ def scale(code):
     exponent, fraction = (code >> 3) & 15, code & 7
     if exponent == 15 and fraction == 7:
         return None
-    value = (Fraction(fraction, 8) if exponent == 0 else 1 + Fraction(fraction, 8))
+    value = Fraction(fraction, 8) if exponent == 0 else 1 + Fraction(fraction, 8)
     value *= Fraction(2) ** (max(exponent, 1) - 7)
     return -value if code & 128 else value
 
@@ -65,19 +67,19 @@ def scaled_packet(a, b, scale_a, scale_b):
     return packet(a, b) | (scale_a << 128) | (scale_b << 136)
 
 
-def scaled_vectors():
+def vectors():
     # Exercise changing signs/exponents/invalid flags during the initial II/latency checks.
     for index in range(1024):
         yield [7] * 16, [15 if index & 1 else 7] * 16, index & 255, (index * 37) & 255
-    # Preserve every existing position/code pair and all original arithmetic cases.
-    for a, b in vectors():
+    # Preserve every position/code pair and all base E2M1 arithmetic cases.
+    for a, b in base_vectors():
         yield a, b, 0x38, 0x38
     # Every scale-byte pair, at the minimum nonzero and negative maximum dot.
     for sa in range(256):
         for sb in range(256):
             yield [1] + [0] * 15, [1] + [0] * 15, sa, sb
             yield [7] * 16, [15] * 16, sa, sb
-    edges = (0, 0x80, 1, 0x81, 7, 8, 0x38, 0x77, 0x78, 0x7e, 0xfe, 0x7f, 0xff)
+    edges = (0, 0x80, 1, 0x81, 7, 8, 0x38, 0x77, 0x78, 0x7E, 0xFE, 0x7F, 0xFF)
     for sa in edges:
         for sb in edges:
             yield [7] * 16, [7] * 16, sa, sb
@@ -85,34 +87,32 @@ def scaled_vectors():
             yield [0, 8] * 8, [7] * 16, sa, sb
     rng = random.Random(0x5CA1ED)
     for _ in range(8192):
-        yield ([rng.randrange(16) for _ in range(16)], [rng.randrange(16) for _ in range(16)],
-               rng.randrange(256), rng.randrange(256))
+        yield (
+            [rng.randrange(16) for _ in range(16)],
+            [rng.randrange(16) for _ in range(16)],
+            rng.randrange(256),
+            rng.randrange(256),
+        )
 
 
-def write_vectors(path, block_scaling=False):
+def write_vectors(output_dir: Path) -> int:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    path = output_dir / "vectors.mem"
     count = 0
     with path.open("w") as output:
-        if block_scaling:
-            for a, b, sa, sb in scaled_vectors():
-                result, invalid = scaled_dot(a, b, sa, sb)
-                word = (result & ((1 << 48) - 1)) | (int(invalid) << 48)
-                output.write(f"{word:016x}{scaled_packet(a, b, sa, sb):036x}\n")
-                count += 1
-        else:
-            for a, b in vectors():
-                output.write(f"{dot(a, b) & 0xFFFF:04x}{packet(a, b):032x}\n")
-                count += 1
+        for a, b, sa, sb in vectors():
+            result, invalid = scaled_dot(a, b, sa, sb)
+            word = (result & ((1 << 48) - 1)) | (int(invalid) << 48)
+            output.write(f"{word:016x}{scaled_packet(a, b, sa, sb):036x}\n")
+            count += 1
     return count
 
 
 if __name__ == "__main__":
     import argparse
-    from pathlib import Path
 
-    parser = argparse.ArgumentParser(description="Write independent dot16 golden vectors.")
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--block-scaling", action="store_true",
-                        help="Apply exact E4M3 block scaling and emit 144/64-bit vectors.")
+    parser = argparse.ArgumentParser(description="Write NVFP4_BLOCK16 golden vectors.")
+    parser.add_argument("output_dir", type=Path)
     args = parser.parse_args()
-    count = write_vectors(args.output, args.block_scaling)
-    print(f"Wrote {count} vectors to {args.output}")
+    count = write_vectors(args.output_dir)
+    print(f"Wrote {count} NVFP4_BLOCK16 vectors to {args.output_dir / 'vectors.mem'}")

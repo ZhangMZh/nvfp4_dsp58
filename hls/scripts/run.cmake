@@ -3,13 +3,23 @@ include("${CONFIG}")
 require_tool(VITIS_RUN)
 set(WORK "${BUILD}/hls-${MODE}")
 prepare_work("${WORK}")
-configure_file("${VECTORS}" "${WORK}/vectors.mem" COPYONLY)
-configure_file("${ROOT}/hls/scripts/dot16.json.in" "${WORK}/${RTL_FAMILY}.json" @ONLY)
+
+if(INPUT_STREAMS EQUAL 1)
+    configure_file("${VECTORS}" "${WORK}/vectors.mem" COPYONLY)
+elseif(INPUT_STREAMS EQUAL 2)
+    configure_file("${PACKETS_FILE}" "${WORK}/packets.mem" COPYONLY)
+    configure_file("${EXPECTED_FILE}" "${WORK}/expected.mem" COPYONLY)
+else()
+    message(FATAL_ERROR "Unsupported INPUT_STREAMS: ${INPUT_STREAMS}")
+endif()
+
+configure_file("${ROOT}/hls/scripts/${PRECISION_SLUG}.json.in" "${WORK}/${PRECISION_SLUG}.json" @ONLY)
 file(WRITE "${WORK}/launch.tcl"
-    "set argv [list {${ROOT}} {${WORK}} {${PART}} {${CLOCK_NS}} {${MODE}} {${BLOCK_SCALING}}]\n"
+    "set argv [list {${ROOT}} {${WORK}} {${PART}} {${CLOCK_NS}} {${MODE}} {${PRECISION_SLUG}} {${INPUT_STREAMS}} {${HLS_TOP}} {${PRECISION_CFLAGS}}]\n"
     "source {${ROOT}/hls/scripts/run.tcl}\n")
-run_tool("${WORK}" "${MODE}" DOT16_FLOW_PASS
+run_tool("${WORK}" "${MODE}" DSP58_FLOW_PASS
     "${VITIS_RUN}" --mode hls --tcl "${WORK}/launch.tcl")
+
 if(MODE STREQUAL "cosim")
     set(HLS_RTL "${WORK}/project/solution/syn/verilog")
     set(WORK "${WORK}/hls")

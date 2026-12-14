@@ -1,9 +1,13 @@
 /build/
+/build-*/
+/experiments/
 /.Xil/
 *.jou
 *.log
 __pycache__/
+*.pyc
 target/
 /rtl/spinal/project/project/
 /rtl/spinal/.bsp/
 /rtl/spinal/.metals/
+/rtl/spinal/.bloop/

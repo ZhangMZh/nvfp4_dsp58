@@ -1,16 +1,32 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.20)
-project(nvfp4_dsp58 LANGUAGES NONE)
+project(dsp58_lowbit LANGUAGES NONE)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
-    message(FATAL_ERROR "Use an out-of-source build: cmake -S . -B build")
+    message(FATAL_ERROR "Use an out-of-source build: cmake -S . -B build -DPRECISION=NVFP4_BLOCK16")
 endif()
 
 set(ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 set(BUILD "${CMAKE_CURRENT_BINARY_DIR}")
-set(PART "xcv80-lsva4737-2MHP-e-S" CACHE STRING "AMD device part")
-set(CLOCK_NS "3.333333" CACHE STRING "Clock period in nanoseconds")
-option(BLOCK_SCALING "Enable exact E4M3 block scaling in dot16" OFF)
+set(PART "xcv80-lsva4737-2MHP-e-S" CACHE STRING "AMD Versal device part")
+set(PRECISION "NVFP4_BLOCK16" CACHE STRING
+    "Quantization precision: NVFP4_BLOCK16, W2A16_GPTQ_G128, W1P58A16_BITNET")
+set(CLOCK_NS "" CACHE STRING "Clock period in nanoseconds (empty = precision default)")
+option(INTERNAL_CREG "Use DSP58 internal CREG=1 when generating TWO24 SIMD RTL" OFF)
+
+include("${ROOT}/cmake/PrecisionRegistry.cmake")
+if(CLOCK_NS STREQUAL "")
+    set(EFFECTIVE_CLOCK_NS "${DEFAULT_CLOCK_NS}")
+else()
+    set(EFFECTIVE_CLOCK_NS "${CLOCK_NS}")
+endif()
+
+message(STATUS
+    "Configured precision=${PRECISION_NAME} slug=${PRECISION_SLUG} "
+    "w_scale_group=${WEIGHT_SCALE_GROUP_SIZE} a_scale_group=${ACT_SCALE_GROUP_SIZE} "
+    "compute_group=${COMPUTE_GROUP_SIZE} inline_scaling=${INLINE_BLOCK_SCALING} "
+    "clock_ns=${EFFECTIVE_CLOCK_NS}")
+
 find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 find_program(SBT NAMES sbt)
 find_program(VIVADO NAMES vivado HINTS "$ENV{XILINX_VIVADO}/bin")
@@ -38,25 +54,39 @@ endif()
 
 set(CONFIG "${BUILD}/config.cmake")
 configure_file(cmake/Config.cmake.in "${CONFIG}" @ONLY)
-set(VECTORS "${BUILD}/tests/vectors.mem")
-set(reference_options)
-if(BLOCK_SCALING)
-    list(APPEND reference_options --block-scaling)
+
+set(VECTORS_DIR "${BUILD}/tests")
+if(INPUT_STREAMS EQUAL 1)
+    set(VECTOR_OUTPUTS "${VECTORS_DIR}/vectors.mem")
+else()
+    set(VECTOR_OUTPUTS "${VECTORS_DIR}/packets.mem" "${VECTORS_DIR}/expected.mem")
 endif()
-add_custom_command(OUTPUT "${VECTORS}"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${BUILD}/tests"
-    COMMAND "${Python3_EXECUTABLE}" -B "${ROOT}/tests/reference.py" "${VECTORS}" ${reference_options}
-    DEPENDS "${ROOT}/tests/reference.py" "${CONFIG}"
-    COMMENT "Generating golden vectors"
+
+set(VECTOR_DEPS
+    "${ROOT}/tests/${PRECISION_SLUG}/reference.py"
+    "${ROOT}/tests/precision_registry.py"
+    "${CONFIG}")
+if(INPUT_STREAMS EQUAL 2)
+    list(APPEND VECTOR_DEPS "${ROOT}/tests/bfp16_common.py")
+endif()
+
+add_custom_command(OUTPUT ${VECTOR_OUTPUTS}
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${VECTORS_DIR}"
+    COMMAND "${Python3_EXECUTABLE}" -B "${ROOT}/tests/${PRECISION_SLUG}/reference.py" "${VECTORS_DIR}"
+    DEPENDS ${VECTOR_DEPS}
+    COMMENT "Generating golden vectors for ${PRECISION_NAME}"
     VERBATIM)
-add_custom_target(vectors DEPENDS "${VECTORS}")
+add_custom_target(vectors DEPENDS ${VECTOR_OUTPUTS})
 
 enable_testing()
+add_test(NAME taxonomy COMMAND "${Python3_EXECUTABLE}" -B
+    "${ROOT}/tests/test_taxonomy.py" -v)
 add_test(NAME reference COMMAND "${Python3_EXECUTABLE}" -B
-    "${ROOT}/tests/test_reference.py" ${reference_options} -v)
+    "${ROOT}/tests/${PRECISION_SLUG}/test_reference.py" -v)
 
 add_subdirectory(rtl)
 add_subdirectory(hls)
+
 add_custom_target(ip-check
     COMMAND "${CMAKE_COMMAND}" "-DCONFIG=${CONFIG}" -P "${ROOT}/cmake/CheckIP.cmake"
     DEPENDS rtl-ip hls-ip

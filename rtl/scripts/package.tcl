@@ -1,25 +1,29 @@
 # SPDX-License-Identifier: MIT
-lassign $argv root output part period scaled
-if {$scaled eq ""} { set scaled 0 }
+lassign $argv root output part period slug precision_name input_streams
 set root [file normalize $root]
 set output [file normalize $output]
 set package $output/ip
 file mkdir $package/hdl
-set family [expr {$scaled ? "nvfp4_scaled_dot16" : "nvfp4_dot16"}]
-foreach name [list $family ${family}_axis] {
-    file copy -force $root/rtl/generated/$name.sv $package/hdl/$name.sv
+foreach name [list ${slug}_core ${slug}_axis] {
+    file copy -force $root/rtl/generated/$slug/$name.sv $package/hdl/$name.sv
 }
 create_project -force package_ip $output/project -part $part
 add_files [glob $package/hdl/*.sv]
-set_property top ${family}_axis [current_fileset]
-ipx::package_project -root_dir $package -vendor nvfp4.org -library rtl -taxonomy /UserIP -import_files -set_current true
+set_property top ${slug}_axis [current_fileset]
+ipx::package_project -root_dir $package -vendor dsp58.org -library rtl -taxonomy /UserIP -import_files -set_current true
 set core [ipx::current_core]
-set_property name ${family}_axis $core
-set_property display_name {NVFP4 exact 16-element dot product} $core
-set_property description {Two-cycle dot16: four parallel DSP58 INT8 Dot3 units, four LUT products and a combinational output sum; unscaled signed Q.} $core
-if {$scaled} {
-    set_property display_name {NVFP4 exact block-scaled 16-element dot product} $core
-    set_property description {Five-cycle exact signed E4M3-scaled dot16; II=1, five DSP58s. Input {scale_b,scale_a,b,a}; output bits 47:0 signed result/2^20, bit 48 invalid, bits 63:49 zero. NaN gives zero and invalid.} $core
+set_property name ${slug}_axis $core
+if {$slug eq "nvfp4_block16"} {
+    set_property display_name {NVFP4_BLOCK16 exact block-scaled 16-element dot product} $core
+    set_property description {Five-cycle exact E4M3 block-16 scaled E2M1 dot16; II=1, 5 DSP58s. Input {scale_b,scale_a,b,a} (144b); output bits 47:0 signed result/2^20, bit 48 invalid, bits 63:49 zero.} $core
+} elseif {$slug eq "w2a16_gptq_g128"} {
+    set_property display_name {W2A16_GPTQ_G128 DSP58 TWO24 SIMD Engine} $core
+    set_property description {Nine-cycle exact 8x128 BFP-16 x INT2 group dot engine; 256 MAC/cycle, 64 DSP58 TWO24 SIMD slices, 2176 LUT6_2, 0 SRLs. Dual 512b act/weight AXIS inputs; 192b (8xint24) output per 4 packets.} $core
+} elseif {$slug eq "w1p58a16_bitnet"} {
+    set_property display_name {W1P58A16_BITNET Ternary DSP58 TWO24 SIMD Engine} $core
+    set_property description {Nine-cycle exact 8x128 BFP-16 x BitNet ternary group dot engine; 256 MAC/cycle, 64 DSP58 TWO24 SIMD slices, 2048 4-input LUT6_2, 0 SRLs. Dual 512b act/weight AXIS inputs; 192b (8xint24) output per 4 packets.} $core
+} else {
+    error "Unknown precision slug for packaging: $slug"
 }
 set_property supported_families {versal Production} $core
 ipx::infer_bus_interfaces xilinx.com:interface:axis_rtl:1.0 $core
@@ -27,7 +31,11 @@ ipx::infer_bus_interfaces xilinx.com:signal:clock_rtl:1.0 $core
 ipx::infer_bus_interfaces xilinx.com:signal:reset_rtl:1.0 $core
 set clock [ipx::get_bus_interfaces ap_clk -of_objects $core]
 set param [ipx::add_bus_parameter ASSOCIATED_BUSIF $clock]
-set_property value {s_axis:m_axis} $param
+if {$input_streams == 2} {
+    set_property value {s_axis_act:s_axis_weight:m_axis} $param
+} else {
+    set_property value {s_axis:m_axis} $param
+}
 set param [ipx::add_bus_parameter ASSOCIATED_RESET $clock]
 set_property value ap_rst $param
 set param [ipx::add_bus_parameter FREQ_HZ $clock]
@@ -40,5 +48,5 @@ ipx::update_checksums $core
 ipx::check_integrity $core
 ipx::save_core $core
 file copy -force $root/README.md $root/LICENSE $package/
-puts "DOT16_FLOW_PASS"
+puts "DSP58_FLOW_PASS"
 exit

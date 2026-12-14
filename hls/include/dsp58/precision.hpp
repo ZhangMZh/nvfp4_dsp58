@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <cstdint>
+
+// Unified precision taxonomy and scale-sharing metadata.
+//
+// Select exactly one active precision macro:
+//   DSP58_PRECISION_NVFP4_BLOCK16   : W4A4 E2M1 x E2M1, inline E4M3 block-16 scaling
+
+namespace dsp58 {
+
+// Scale group size 0 denotes per-tensor / per-channel (full-K) scaling rather than sub-K grouping.
+constexpr unsigned kScalePerTensor = 0U;
+
+enum class precision_t : std::uint32_t {
+    nvfp4_block16 = 10416U,
+};
+
+enum class scale_format_t : std::uint8_t {
+    none = 0U,
+    e4m3 = 1U,
+    bf16 = 2U,
+    bfp16_exp8 = 3U,
+};
+
+template <precision_t Precision> struct precision_traits;
+
+template <> struct precision_traits<precision_t::nvfp4_block16> {
+    static constexpr const char *kName = "NVFP4_BLOCK16";
+    static constexpr unsigned kWeightBits = 4U;
+    static constexpr unsigned kActBits = 4U;
+    static constexpr unsigned kWeightScaleGroupSize = 16U;
+    static constexpr unsigned kActScaleGroupSize = 16U;
+    static constexpr unsigned kComputeGroupSize = 16U;
+    static constexpr bool kInlineBlockScaling = true;
+    static constexpr bool kWeightScalePerTensor = false;
+    static constexpr scale_format_t kWeightScaleFormat = scale_format_t::e4m3;
+    static constexpr scale_format_t kActScaleFormat = scale_format_t::e4m3;
+};
+
+#if defined(DSP58_PRECISION_NVFP4_BLOCK16)
+constexpr precision_t kActivePrecision = precision_t::nvfp4_block16;
+#else
+#error "Define one DSP58_PRECISION_* macro (NVFP4_BLOCK16)"
+#endif
+
+using active_precision = precision_traits<kActivePrecision>;
+
+#ifdef DSP58_WEIGHT_SCALE_GROUP_SIZE
+static_assert(DSP58_WEIGHT_SCALE_GROUP_SIZE == active_precision::kWeightScaleGroupSize,
+              "DSP58_WEIGHT_SCALE_GROUP_SIZE macro mismatch with active precision traits");
+#endif
+#ifdef DSP58_ACT_SCALE_GROUP_SIZE
+static_assert(DSP58_ACT_SCALE_GROUP_SIZE == active_precision::kActScaleGroupSize,
+              "DSP58_ACT_SCALE_GROUP_SIZE macro mismatch with active precision traits");
+#endif
+#ifdef DSP58_COMPUTE_GROUP_SIZE
+static_assert(DSP58_COMPUTE_GROUP_SIZE == active_precision::kComputeGroupSize,
+              "DSP58_COMPUTE_GROUP_SIZE macro mismatch with active precision traits");
+#endif
+#ifdef DSP58_INLINE_BLOCK_SCALING
+static_assert((DSP58_INLINE_BLOCK_SCALING != 0) == active_precision::kInlineBlockScaling,
+              "DSP58_INLINE_BLOCK_SCALING macro mismatch with active precision traits");
+#endif
+#ifdef DSP58_WEIGHT_SCALE_PER_TENSOR
+static_assert((DSP58_WEIGHT_SCALE_PER_TENSOR != 0) == active_precision::kWeightScalePerTensor,
+              "DSP58_WEIGHT_SCALE_PER_TENSOR macro mismatch with active precision traits");
+#endif
+
+} // namespace dsp58

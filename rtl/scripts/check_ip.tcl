@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: MIT
 # Import ONLY a relocated package through the Vivado IP catalog.
-lassign $argv root package output part period scaled
-if {$scaled eq ""} { set scaled 0 }
+lassign $argv root package output part period input_streams input_width act_width weight_width output_width dsp_int8 dsp_int24_one58 dsp_int24_two24 require_zero_srl
 set package [file normalize $package]
 set output [file normalize $output]
 file mkdir $output
@@ -22,19 +21,24 @@ ipx::unload_core $core
 create_project -force check_ip $output/project -part $part
 set_property ip_repo_paths [list $package] [current_project]
 update_ip_catalog
-create_ip -vlnv $vlnv -module_name imported_dot16
-set ip [get_ips imported_dot16]
-set_property generate_synth_checkpoint false [get_files imported_dot16.xci]
+create_ip -vlnv $vlnv -module_name imported_dsp58
+set ip [get_ips imported_dsp58]
+set_property generate_synth_checkpoint false [get_files imported_dsp58.xci]
 generate_target all $ip
-# Check package portability and internal timing; rtl-impl covers the core interfaces.
-synth_design -top imported_dot16 -part $part -mode out_of_context
-set input_width [expr {$scaled ? 144 : 128}]
-set output_width [expr {$scaled ? 64 : 16}]
-if {[llength [get_ports -quiet {s_axis_tdata* input_r_TDATA*}]] != $input_width ||
-    [llength [get_ports -quiet {m_axis_tdata* output_r_TDATA*}]] != $output_width} {
-    error "Imported IP stream widths do not match the selected mode"
+synth_design -top imported_dsp58 -part $part -mode out_of_context
+if {$input_streams == 2} {
+    if {[llength [get_ports -quiet {s_axis_act_tdata* act_TDATA*}]] != $act_width ||
+        [llength [get_ports -quiet {s_axis_weight_tdata* weight_TDATA*}]] != $weight_width ||
+        [llength [get_ports -quiet {m_axis_tdata* output_r_TDATA*}]] != $output_width} {
+        error "Imported dual-input IP stream widths do not match selected precision"
+    }
+} else {
+    if {[llength [get_ports -quiet {s_axis_tdata* input_r_TDATA*}]] != $input_width ||
+        [llength [get_ports -quiet {m_axis_tdata* output_r_TDATA*}]] != $output_width} {
+        error "Imported IP stream widths do not match selected precision"
+    }
 }
 source [file join $root rtl scripts physical.tcl]
-dot16_implement $output $period $scaled
-puts "DOT16_FLOW_PASS"
+dsp58_implement $output $period $dsp_int8 $dsp_int24_one58 $dsp_int24_two24 $require_zero_srl
+puts "DSP58_FLOW_PASS"
 exit

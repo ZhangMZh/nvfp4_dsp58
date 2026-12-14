@@ -1,12 +1,12 @@
 {
-    "c_function_name": "@RTL_FAMILY@_rtl",
-    "rtl_top_module_name": "@RTL_FAMILY@_rtl",
+    "c_function_name": "nvfp4_block16_rtl",
+    "rtl_top_module_name": "nvfp4_block16_rtl",
     "c_files": [
-        {"c_file": "@ROOT@/hls/src/model.cpp", "cflag": "-std=c++14 -I@ROOT@/hls/include @SCALING_CFLAG@"}
+        {"c_file": "@ROOT@/hls/src/nvfp4_block16/model.cpp", "cflag": "-std=c++14 -I@ROOT@/hls/include @PRECISION_CFLAGS@"}
     ],
     "rtl_files": [
-        "@ROOT@/rtl/generated/@RTL_FAMILY@.sv",
-        "@ROOT@/rtl/generated/@RTL_FAMILY@_rtl.sv"
+        "@ROOT@/rtl/generated/nvfp4_block16/nvfp4_block16_core.sv",
+        "@ROOT@/rtl/generated/nvfp4_block16/nvfp4_block16_rtl.sv"
     ],
     "c_parameters": [
         {
@@ -38,6 +38,6 @@
         "ap_ctrl_chain_protocol_done": "",
         "ap_ctrl_chain_protocol_continue": ""
     },
-    "rtl_performance": {"latency": "@CORE_LATENCY@", "II": "1"},
-    "rtl_resource_usage": {"FF": "@CORE_FF@", "LUT": "@FIFO_LUT@", "BRAM": "0", "URAM": "0", "DSP": "@DSP_COUNT@"}
+    "rtl_performance": {"latency": "@CORE_LATENCY@", "II": "@GROUP_II@"},
+    "rtl_resource_usage": {"FF": "@CORE_FF@", "LUT": "@FIFO_LUT@", "BRAM": "0", "URAM": "0", "DSP": "@DSP_TOTAL@"}
 }

@@ -1,21 +1,25 @@
 # SPDX-License-Identifier: MIT
-# CMake supplies argv: root work part period mode scaled.
-lassign $argv root work part period mode scaled
-if {$scaled eq ""} { set scaled 0 }
+# CMake supplies argv: root work part period mode slug input_streams hls_top precision_cflags.
+lassign $argv root work part period mode slug input_streams hls_top precision_cflags
 set root [file normalize $root]
 set work [file normalize $work]
 if {$mode ni {csim synth cosim ip}} {
     error "Unknown HLS mode: $mode"
 }
 open_project -reset $work/project
-set family [expr {$scaled ? "nvfp4_scaled_dot16" : "nvfp4_dot16"}]
-set_top ${family}_hls
-set flags "-std=c++14 -I$root/hls/include"
-if {$scaled} { append flags " -DBLOCK_SCALING=1" }
-add_files $root/hls/src/top.cpp -cflags $flags
-add_files -blackbox $work/${family}.json
-add_files -tb $root/hls/tb/test_dot16.cpp -cflags $flags
-add_files -tb $work/vectors.mem
+set_top $hls_top
+set flags "-std=c++14 -DAP_INT_MAX_W=2048 -I$root/hls/include $precision_cflags"
+add_files $root/hls/src/$slug/top.cpp -cflags $flags
+add_files -blackbox $work/${slug}.json
+add_files -tb $root/hls/tb/$slug/test.cpp -cflags $flags
+if {$input_streams == 1} {
+    add_files -tb $work/vectors.mem
+} elseif {$input_streams == 2} {
+    add_files -tb $work/packets.mem
+    add_files -tb $work/expected.mem
+} else {
+    error "Unknown input_streams: $input_streams"
+}
 open_solution -reset solution -flow_target vivado
 set_part $part
 create_clock -period $period -name default
@@ -40,13 +44,13 @@ if {$mode eq "ip"} {
                 if {[info default $procname $arg value]} {
                     lappend args [list $arg $value]
                 } else {
-                    lappend args $arg
+                    lappend args [list $arg]
                 }
             }
             proc $procname $args [string map [list $old {set filepath_args [list "-quiet" "-filepaths" "absolute"]}] [info body $procname]]
         }
     }
-    export_design -format ip_catalog -rtl verilog -vendor nvfp4.org -library hls
+    export_design -format ip_catalog -rtl verilog -vendor dsp58.org -library hls
 }
-puts "DOT16_FLOW_PASS"
+puts "DSP58_FLOW_PASS"
 exit

@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: MIT
+# Single source of truth for precision taxonomy, scale-sharing
+# group sizes, module prefixes, interface widths, latencies and DSP58 budgets.
+
+string(TOUPPER "${PRECISION}" PRECISION_NAME)
+
+if(PRECISION_NAME STREQUAL "NVFP4_BLOCK16")
+    set(PRECISION_ID 10416)
+    set(PRECISION_SLUG "nvfp4_block16")
+    set(PRECISION_MACRO "DSP58_PRECISION_NVFP4_BLOCK16")
+    set(WEIGHT_BITS 4)
+    set(ACT_BITS 4)
+    set(WEIGHT_SCALE_GROUP_SIZE 16)
+    set(ACT_SCALE_GROUP_SIZE 16)
+    set(COMPUTE_GROUP_SIZE 16)
+    set(INLINE_BLOCK_SCALING 1)
+    set(WEIGHT_SCALE_PER_TENSOR 0)
+    set(INPUT_STREAMS 1)
+    set(INPUT_WIDTH 144)
+    set(ACT_WIDTH 0)
+    set(WEIGHT_WIDTH 0)
+    set(OUTPUT_WIDTH 64)
+    set(CORE_LATENCY 5)
+    set(INTEGRATION_LATENCY 7)
+    set(HLS_LATENCY 9)
+    set(GROUP_II 1)
+    set(DSP_TOTAL 5)
+    set(DSP_INT8_COUNT 4)
+    set(DSP_INT24_ONE58_COUNT 1)
+    set(DSP_INT24_TWO24_COUNT 0)
+    set(CORE_FF 127)
+    set(FIFO_LUT 215)
+    set(DEFAULT_CLOCK_NS "3.333333")
+    set(REQUIRE_ZERO_SRL 0)
+    set(HAS_SIMD_SMOKE 0)
+    set(HAS_CREG_OPTION 0)
+else()
+    message(FATAL_ERROR
+        "Unsupported PRECISION='${PRECISION}'. "
+        "Supported precisions: NVFP4_BLOCK16.")
+endif()
+
+set(HLS_TOP "${PRECISION_SLUG}_hls")
+
+set(PRECISION_DEFINE_LIST
+    "${PRECISION_MACRO}=1"
+    "DSP58_PRECISION_ID=${PRECISION_ID}"
+    "DSP58_WEIGHT_BITS=${WEIGHT_BITS}"
+    "DSP58_ACT_BITS=${ACT_BITS}"
+    "DSP58_WEIGHT_SCALE_GROUP_SIZE=${WEIGHT_SCALE_GROUP_SIZE}"
+    "DSP58_ACT_SCALE_GROUP_SIZE=${ACT_SCALE_GROUP_SIZE}"
+    "DSP58_COMPUTE_GROUP_SIZE=${COMPUTE_GROUP_SIZE}"
+    "DSP58_INLINE_BLOCK_SCALING=${INLINE_BLOCK_SCALING}"
+    "DSP58_WEIGHT_SCALE_PER_TENSOR=${WEIGHT_SCALE_PER_TENSOR}"
+)
+
+set(PRECISION_CFLAGS "")
+foreach(def IN LISTS PRECISION_DEFINE_LIST)
+    string(APPEND PRECISION_CFLAGS " -D${def}")
+endforeach()
+string(STRIP "${PRECISION_CFLAGS}" PRECISION_CFLAGS)
