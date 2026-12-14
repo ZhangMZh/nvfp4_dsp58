@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 package dsp58.w1a16_binary_g256
 
-import dsp58.common.Dsp58Simd
+import dsp58.common.{Dsp58Simd, Lut62}
 import spinal.core._
 
 /** W1A16_BINARY_G256 dedicated paired DSP58 TWO24 SIMD engine.
@@ -93,7 +93,7 @@ class W1A16BinaryG256Core(fabricC: Boolean = true) extends Component {
         val firstD = (0 until chainLen + 1).scanLeft(step === 0)((v, _) => flag(v))
         val lastD = (0 until depth).scanLeft(step === 7)((v, _) => flag(v))
 
-        // Stage 1 -> 2: shared S+ = X0 + X1 and S- = X0 - X1 (17-bit signed) per stripe-pair.
+        // Stage 1 -> 2: shared S+ = X0 + X1 (17-bit) and S-[16:1] = (X0 - X1)[16:1] (S-[0] === S+[0]).
         val sPlusStage2 = (0 until pairs).map { p =>
             val x0 = preAct(2 * p * xBits, xBits bits).asSInt.resize(pairBits)
             val x1 = preAct((2 * p + 1) * xBits, xBits bits).asSInt.resize(pairBits)
@@ -101,15 +101,15 @@ class W1A16BinaryG256Core(fabricC: Boolean = true) extends Component {
             sumP.addAttribute("use_dsp", "no")
             delayZero(sumP.asBits, 1)
         }
-        val sMinusStage2 = (0 until pairs).map { p =>
+        val sMinusHiStage2 = (0 until pairs).map { p =>
             val x0 = preAct(2 * p * xBits, xBits bits).asSInt.resize(pairBits)
             val x1 = preAct((2 * p + 1) * xBits, xBits bits).asSInt.resize(pairBits)
             val diffP = x0 - x1
             diffP.addAttribute("use_dsp", "no")
-            delayZero(diffP.asBits, 1)
+            delayZero(diffP.asBits(pairBits - 1 downto 1), 1)
         }
 
-        // Stage 1 -> 2: recode (c0, c1) -> (neg = c0, diff = c0 ^ c1) per (pair, row).
+        // Stage 1 -> 2: register raw (c1, c0) per (pair, row) with zero LUTs.
         def rawC0(p: Int, row: Int): Bool = preW(rows * (2 * p) + row)
         def rawC1(p: Int, row: Int): Bool = preW(rows * (2 * p + 1) + row)
 
@@ -117,7 +117,7 @@ class W1A16BinaryG256Core(fabricC: Boolean = true) extends Component {
             (0 until rows).map { row =>
                 val c0 = rawC0(p, row)
                 val c1 = rawC1(p, row)
-                delayZero(c0.asBits ## (c0 ^ c1).asBits, 1)
+                delayZero(c1.asBits ## c0.asBits, 1)
             }
         }
 
@@ -125,9 +125,9 @@ class W1A16BinaryG256Core(fabricC: Boolean = true) extends Component {
             val j = p / 4
             if (j == 0) sPlusStage2(p) else delayZero(sPlusStage2(p), j)
         }
-        val sMinusDelayed = (0 until pairs).map { p =>
+        val sMinusHiDelayed = (0 until pairs).map { p =>
             val j = p / 4
-            if (j == 0) sMinusStage2(p) else delayZero(sMinusStage2(p), j)
+            if (j == 0) sMinusHiStage2(p) else delayZero(sMinusHiStage2(p), j)
         }
 
         def popcount(bits: Seq[Bool]): UInt = {
@@ -144,27 +144,44 @@ class W1A16BinaryG256Core(fabricC: Boolean = true) extends Component {
         val negDone = (0 until rows).map { row =>
             val rawCnt = popcount((0 until pairs).map(p => rawC0(p, row)))
             val popReg = ffStep(rawCnt)
-            val acc = Reg(UInt(8 bits)) init(0)
+            val acc = Reg(UInt(7 bits)) init(0)
             acc.addAttribute("shreg_extract", "no")
+            val doneAcc = Reg(UInt(8 bits)) init(0)
+            doneAcc.addAttribute("shreg_extract", "no")
+            val nextAcc = Mux(firstD(2), popReg.resize(8), acc.resize(8) + popReg.resize(8))
             when(io.ce && validD(2)) {
-                acc := Mux(firstD(2), popReg.resize(8), acc + popReg.resize(8))
+                when(!lastD(2)) { acc := nextAcc.resize(7) }
+                when(lastD(2)) { doneAcc := nextAcc }
             }
-            delayFF(acc, 4)
+            doneAcc
         }
 
-        /** Build signed 17-bit pair operands (row 2*m, row 2*m+1) for stripe-pair p (single 4-LUT level). */
+        /** Build signed 17-bit pair operands (row 2*m, row 2*m+1) for stripe-pair p (single LUT level). */
         def operandPair17(m: Int, p: Int): (Bits, Bits) = {
             val j = p / 4
             val selEven = if (j == 0) pairCodeStage2(p)(2 * m) else delayZero(pairCodeStage2(p)(2 * m), j)
             val selOdd = if (j == 0) pairCodeStage2(p)(2 * m + 1) else delayZero(pairCodeStage2(p)(2 * m + 1), j)
             val sp = sPlusDelayed(p)
-            val sm = sMinusDelayed(p)
+            val smHi = sMinusHiDelayed(p)
 
             def encode17(sel: Bits): Bits = {
-                val diff = sel(0)
-                val neg = sel(1)
-                val base = Mux(diff, sm, sp)
-                base ^ Mux(neg, B((1 << pairBits) - 1, pairBits bits), B(0, pairBits bits))
+                val c0 = sel(0)
+                val c1 = sel(1)
+                val diff = c0 ^ c1
+                val out = Bits(pairBits bits)
+                val lsbLut = new Lut62(Lut62.BinaryLsbPairInitHex)
+                lsbLut.io.I0 := sp(0)
+                lsbLut.io.I1 := sp(1)
+                lsbLut.io.I2 := smHi(0)
+                lsbLut.io.I3 := c0
+                lsbLut.io.I4 := c1
+                lsbLut.io.I5 := True
+                out(0) := lsbLut.io.O5
+                out(1) := lsbLut.io.O6
+                for (b <- 2 until pairBits) {
+                    out(b) := Mux(diff, smHi(b - 1), sp(b)) ^ c0
+                }
+                out
             }
 
             (encode17(selEven), encode17(selOdd))
@@ -211,18 +228,12 @@ class W1A16BinaryG256Core(fabricC: Boolean = true) extends Component {
         val captured = (0 until rows).map { row =>
             (0 until subChains).map { c =>
                 val p = dsps(row / 2)(c).io.P
-                val lane = if (row % 2 == 0) p(0, laneBits bits) else p(laneBits, laneBits bits)
-                val cap = Reg(UInt(laneBits bits)) init(0)
+                val lane = if (row % 2 == 0) p(0, 23 bits) else p(laneBits, 23 bits)
+                val cap = Reg(SInt(23 bits)) init(0)
                 cap.addAttribute("shreg_extract", "no")
-                when(io.ce && captureEnable) { cap := lane.asUInt }
+                when(io.ce && captureEnable) { cap := lane.asSInt }
                 cap
             }
-        }
-        val capNeg = (0 until rows).map { row =>
-            val cap = Reg(UInt(8 bits)) init(0)
-            cap.addAttribute("shreg_extract", "no")
-            when(io.ce && captureEnable) { cap := negDone(row) }
-            cap
         }
 
         val capValid = flag(captureEnable)
@@ -230,10 +241,11 @@ class W1A16BinaryG256Core(fabricC: Boolean = true) extends Component {
 
         val outData = (0 until rows).map { row =>
             val parts = captured(row)
-            val outReg = Reg(UInt(laneBits bits)) init(0)
+            val outReg = Reg(SInt(laneBits bits)) init(0)
             outReg.addAttribute("shreg_extract", "no")
             when(io.ce && capValid) {
-                outReg := parts(0) + parts(1) + capNeg(row).resize(laneBits)
+                outReg := parts(0).resize(laneBits) + parts(1).resize(laneBits) +
+                    negDone(row).resize(laneBits).asSInt
             }
             outReg
         }

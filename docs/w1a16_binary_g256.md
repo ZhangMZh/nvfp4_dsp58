@@ -16,10 +16,10 @@ Dedicated Versal DSP58 `TWO24` SIMD matrix-vector group engine for 1-bit symmetr
 ## Datapath Architecture
 
 - **1-bit binary weight encoding:** Symmetric binary weights store offset-binary `uint1` `q in {0, 1}` with `w = 2*q - 1 in {-1, +1}`, packed on the wire as `code = q ^ 1` (`1'b0 -> +1`, `1'b1 -> -1`, satisfying `w = 1 - 2*code`). Because binary weights have no zero code, pipeline bubbles (`in_valid = 0`) zero both `preAct` and `preW` at stage 0.
-- **Shared `S+ / S-` 2-stripe pairing (`8 MAC/DSP/cycle`, 2x DSP density vs W2A16/BitNet):**
-  - The 32 activation stripes are grouped into 16 pairs `(X_{2p}, X_{2p+1})`, precomputing `S+ = X0 + X1` and `S- = X0 - X1` (exact signed 17-bit in `[-65534, +65534]`) once in CLB adders (`use_dsp="no"`) and sharing them across all 16 rows.
-  - Each `(row, pair)` recodes `(c0, c1)` to `(diff = c0 ^ c1, neg = c0)` and computes `Y17 = (diff ? S- : S+) ^ {17{neg}}` in a single 4-input LUT level (zero carry chains on DSP inputs). Because `|S±| <= 65534`, `w0*X0 + w1*X1 = sign_ext24(Y17) + neg` is exact directly from `Y17[16]`.
-  - Per-row 8-step `neg` popcount accumulators (max `128`, 8-bit) inject the two's-complement `+1` corrections at the exit adder.
+- **Shared `S+ / S-` 2-stripe pairing (`8 MAC/DSP/cycle`):**
+  - The 32 activation stripes are grouped into 16 pairs `(X_{2p}, X_{2p+1})`, precomputing `S+ = X0 + X1` (17-bit) and `S-[16:1] = (X0 - X1)[16:1]` (`S-[0] === S+[0]`) once in CLB adders (`use_dsp="no"`) and sharing them across all 16 rows.
+  - Raw `(c0, c1)` weight pairs are registered directly at stage 2 (`0` stage-1 XOR LUTs). Each `(row, pair)` packs bits `(0, 1)` into a single 5-input `LUT6_2` (`BinaryLsbPairInitHex = "33F00FCC55AA55AA"` exploiting `S-[0] === S+[0]`) and computes bits `2..16` as `Y17[b] = ((c0 ^ c1) ? S-[b] : S+[b]) ^ c0` in a single 4-input LUT level (zero carry chains on DSP inputs). Because `|S±| <= 65534`, `w0*X0 + w1*X1 = sign_ext24(Y17) + c0` is exact directly from `Y17[16]`.
+  - Per-row 8-step `c0` popcount accumulators (7-bit partial `acc` + single 8-bit group-end holding register `doneAcc` feeding the exit adder directly) inject the two's-complement `+1` corrections.
 - **64 multiplier-free `DSP58 TWO24` SIMD slices:** 8 row-pairs x 2 sub-chains x length-4 `PCOUT -> PCIN` cascades (`DSP_MODE="INT24"`, `USE_SIMD="TWO24"`, `USE_MULT="NONE"`). Each accepted cycle computes `16 x 32 = 512` MACs (`II=1`); every 8 accepted packets accumulate one exact 256-element group (`group II=8`, max `256 * 32767 = 8,388,352 <= 2^23 - 1`, exact signed 24-bit). All delay lines use explicit `FDRE` registers (`shreg_extract="no"`, `0` SRL LUTs).
 - **`INTERNAL_CREG` hold-repair option:** Checked-in RTL defaults to `fabricC = true` (`CREG = 0` with a 34-bit resettable `dont_touch` fabric C register sign-extended by wire to 48 bits) so standalone OOC builds close `0.1 ns` hold uncertainty at `WHS = 0.000 ns` with identical 9-cycle latency. Configure `-DINTERNAL_CREG=ON` before running `rtl-gen` (or pass `--internal-creg` to `dsp58.Generate`) to emit the `CREG = 1` variant.
 
@@ -43,10 +43,10 @@ Target: `xcv80-lsva4737-2MHP-e-S`, Vivado/Vitis 2025.1, `4.0 ns` (250 MHz), `0.1
 
 | Flow | DSP58 | Routed LUT | SRL LUT | FF | Setup Slack (ns) | Hold Slack (ns) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `rtl-impl/internal` (`w1a16_binary_g256_axis`) | 64 | 4,376 | 0 | 7,864 | `+0.632` | `0.000` |
-| `rtl-impl/integration` (`w1a16_binary_g256_fixture`) | 64 | 5,099 | 0 | 10,698 | `+1.140` | `0.000` |
-| `ip-check/rtl` (`w1a16_binary_g256_axis.zip`) | 64 | 4,349 | 0 | 7,864 | `+0.574` | `0.000` |
-| `ip-check/hls` (`dsp58_org_hls_w1a16_binary_g256_hls_1_0.zip`) | 64 | 5,870 | 0 | 13,708 | `+0.739` | `0.000` |
+| `rtl-impl/internal` (`w1a16_binary_g256_axis`) | 64 | 4,198 | 0 | 7,264 | `+0.798` | `0.000` |
+| `rtl-impl/integration` (`w1a16_binary_g256_fixture`) | 64 | 4,920 | 0 | 10,098 | `+0.994` | `0.000` |
+| `ip-check/rtl` (`w1a16_binary_g256_axis.zip`) | 64 | 4,197 | 0 | 7,264 | `+0.945` | `0.000` |
+| `ip-check/hls` (`dsp58_org_hls_w1a16_binary_g256_hls_1_0.zip`) | 64 | 5,726 | 0 | 13,073 | `+0.569` | `0.000` |
 
 ## Source Layout
 

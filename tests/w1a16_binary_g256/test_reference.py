@@ -16,6 +16,7 @@ from bfp16_common import (  # noqa: E402
     bf16_bits_to_float,
     bfp16_dequantize_group,
     bfp16_quantize_group,
+    eval_lut62,
     float_to_bf16_bits,
     lane_wrap24,
 )
@@ -32,6 +33,9 @@ from reference import (  # noqa: E402
     pack_uint1_offset,
     quantize_w1a16_binary_g256,
 )
+
+
+BINARY_LSB_PAIR_INIT_HEX = "33F00FCC55AA55AA"
 
 
 def _sext17(val: int) -> int:
@@ -75,12 +79,21 @@ class W1A16BinaryG256Tests(unittest.TestCase):
             pack_binary_weight(0)
 
     def test_shared_pair_17bit_mux_xor_identity(self):
-        """Prove Y17 = (diff ? S- : S+) ^ {17{neg}} + neg == w0*X0 + w1*X1 with zero overflow."""
+        """Prove Y17 = (diff ? S- : S+) ^ {17{neg}} + neg == w0*X0 + w1*X1 and LSB LUT6_2 parity."""
+        lsb_map = {
+            (sp0, sp1, sm1, c0, c1): eval_lut62(BINARY_LSB_PAIR_INIT_HEX, sp0, sp1, sm1, c0, c1)
+            for sp0 in (0, 1)
+            for sp1 in (0, 1)
+            for sm1 in (0, 1)
+            for c0 in (0, 1)
+            for c1 in (0, 1)
+        }
         extremes = (-32767, -32640, -1, 0, 1, 32640, 32767)
         for x1 in extremes:
             for x0 in range(-32767, 32768):
                 sp = (x0 + x1) & 0x1FFFF
                 sm = (x0 - x1) & 0x1FFFF
+                self.assertEqual(sp & 1, sm & 1)
                 for c0 in (0, 1):
                     w0 = decode_binary_code(c0)
                     for c1 in (0, 1):
@@ -89,6 +102,8 @@ class W1A16BinaryG256Tests(unittest.TestCase):
                         neg = c0
                         base = sm if diff else sp
                         y17 = base ^ (0x1FFFF if neg else 0)
+                        o5, o6 = lsb_map[(sp & 1, (sp >> 1) & 1, (sm >> 1) & 1, c0, c1)]
+                        self.assertEqual((o6 << 1) | o5, y17 & 3)
                         self.assertEqual(_sext17(y17) + neg, w0 * x0 + w1 * x1)
 
     def test_lane_range_modular_wrap_and_packing(self):
