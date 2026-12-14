@@ -2,6 +2,7 @@
 package dsp58
 
 import dsp58.nvfp4_block16.{Nvfp4Block16Axis, Nvfp4Block16Fifo}
+import dsp58.w1p58a16_bitnet.{W1P58A16BitnetAxis, W1P58A16BitnetFifo}
 import dsp58.w2a16_gptq_g128.{W2A16GptqG128Axis, W2A16GptqG128Fifo}
 import spinal.core._
 import java.nio.file.{Files, Paths}
@@ -9,15 +10,15 @@ import java.nio.file.{Files, Paths}
 object Generate {
     def main(args: Array[String]): Unit = {
         require(args.length >= 3 && args(1) == "--precision",
-            "Usage: dsp58.Generate OUTPUT_DIRECTORY --precision <nvfp4_block16|w2a16_gptq_g128> [--internal-creg]")
+            "Usage: dsp58.Generate OUTPUT_DIRECTORY --precision <nvfp4_block16|w2a16_gptq_g128|w1p58a16_bitnet> [--internal-creg]")
         val output = Paths.get(args(0)).toAbsolutePath
         val slug = args(2).toLowerCase
         val extra = args.drop(3).toSet
         require(extra.subsetOf(Set("--internal-creg")),
             s"Unknown generator flags: ${(extra -- Set("--internal-creg")).mkString(", ")}")
         val internalCreg = extra.contains("--internal-creg")
-        require(!internalCreg || slug == "w2a16_gptq_g128",
-            "--internal-creg is only valid for w2a16_gptq_g128")
+        require(!internalCreg || slug == "w2a16_gptq_g128" || slug == "w1p58a16_bitnet",
+            "--internal-creg is only valid for w2a16_gptq_g128 or w1p58a16_bitnet")
 
         Files.createDirectories(output)
         val config = SpinalConfig(
@@ -36,6 +37,9 @@ object Generate {
             case "w2a16_gptq_g128" =>
                 config.generateSystemVerilog(new W2A16GptqG128Axis(fabricC = !internalCreg))
                 config.generateSystemVerilog(new W2A16GptqG128Fifo(fabricC = !internalCreg))
+            case "w1p58a16_bitnet" =>
+                config.generateSystemVerilog(new W1P58A16BitnetAxis(fabricC = !internalCreg))
+                config.generateSystemVerilog(new W1P58A16BitnetFifo(fabricC = !internalCreg))
             case other =>
                 throw new IllegalArgumentException(s"Unsupported precision slug: $other")
         }

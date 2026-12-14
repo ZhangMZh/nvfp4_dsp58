@@ -46,4 +46,16 @@ PRECISIONS = {
         inline_block_scaling=False,
         weight_scale_per_tensor=False,
     ),
+    "W1P58A16_BITNET": PrecisionSpec(
+        name="W1P58A16_BITNET",
+        slug="w1p58a16_bitnet",
+        precision_id=15816,
+        weight_bits=2,
+        act_bits=16,
+        weight_scale_group_size=SCALE_PER_TENSOR,
+        act_scale_group_size=128,
+        compute_group_size=128,
+        inline_block_scaling=False,
+        weight_scale_per_tensor=True,
+    ),
 }
