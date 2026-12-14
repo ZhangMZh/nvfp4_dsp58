@@ -1,6 +1,6 @@
 # `W2A16_GPTQ_G128` (`w2a16_gptq_g128`)
 
-Dedicated Versal DSP58 `TWO24` SIMD matrix-vector group engine for 2-bit symmetric GPTQ weights (`w in {-2, -1, 0, +1}`, `G128` BF16 weight scales) multiplied by 16-bit BFP-16 activations (`G128` shared exponent), ported from `tapa-infer`'s routing-lean `a16_f1_l4_lean` architecture.
+Dedicated Versal DSP58 `INT24 ONE58` Hybrid (`M + C`) matrix-vector group engine for 2-bit symmetric GPTQ weights (`w in {-2, -1, 0, +1}`, `G128` BF16 weight scales) multiplied by 16-bit BFP-16 activations (`G128` shared exponent).
 
 ## Precision Metadata
 
@@ -16,12 +16,11 @@ Dedicated Versal DSP58 `TWO24` SIMD matrix-vector group engine for 2-bit symmetr
 ## Datapath Architecture
 
 - **2-bit two's-complement weight encoding:** Symmetric 2-bit GPTQ stores offset-binary `uint2` `q in {0, 1, 2, 3}` with `w = q - 2 in {-2, -1, 0, +1}`, packed as `code = q ^ 2` (`2'b00 -> 0`, `2'b01 -> +1`, `2'b10 -> -2`, `2'b11 -> -1`), satisfying `w = -2*b1 + b0`.
-- **Single-pass 5-input `LUT6_2` encoding (`2,176` primitives):** Uses `w * X = sign_ext24(Y(code, X)) + code[1]` packed two bits per Versal `LUT6_2`:
-  - `2,048` 5-input `Int2PairInitHex` data LUTs (`I0 = X[2b-1]` shift input for `-2*X`, `I1 = X[2b]`, `I2 = X[2b+1]`, `I3 = code[0]`, `I4 = code[1]`).
-  - `128` `Int2SignPairInitHex` sign-extension LUTs producing the 17th signed bit needed when `code = 2'b10` (`-2*X`).
-  - Per-row 4-step `code[1]` popcount accumulators inject the two's-complement `+1` corrections at the cascade exit.
-- **64 multiplier-free `DSP58 TWO24` SIMD slices:** 4 row-pairs x 4 sub-chains x length-4 `PCOUT -> PCIN` cascades (`DSP_MODE="INT24"`, `USE_SIMD="TWO24"`, `USE_MULT="NONE"`). Each accepted cycle computes `8 x 32 = 256` MACs (`II=1`); every 4 accepted packets accumulate one exact 128-element group (`group II=4`). All delay lines use explicit `FDRE` registers (`shreg_extract="no"`, `0` SRL LUTs).
-- **`INTERNAL_CREG` hold-repair option:** Checked-in RTL defaults to `fabricC = true` (`CREG = 0` with a resettable `dont_touch` fabric C register) so standalone OOC builds close `0.1 ns` hold uncertainty at `WHS = 0.000 ns` with identical 9-cycle latency. Configure `-DINTERNAL_CREG=ON` before running `rtl-gen` (or pass `--internal-creg` to `dsp58.Generate`) to emit the `CREG = 1` variant for full-chip `tapa-infer`/SLASH flows.
+- **Hybrid `INT24 ONE58` multiplier + post-adder (`M + C`) co-execution (`64` `DSP58` slices, `1,088` `LUT6_2`s):**
+  - **Even stripes `kA` (hardware `27x24` multiplier `M`):** Packs two rows `(w0, w1)` into `A[26:0] = w1 * 2^24 + w0` (`top3 = sext3(w1) - w0[1]`, 3 inputs) multiplied by signed 16-bit `X_{kA}` on `B`, eliminating half of all fabric `LUT6_2` encoders (`-1,088` `LUT6_2`s) and half of all popcount inputs.
+  - **Odd stripes `kC` (single-pass 5-input `LUT6_2` + port `C`):** `1,024` `Int2PairInitHex` data LUTs + `64` `Int2BiasedSignPairInitHex` sign LUTs encode `U0[16:0] = Y0 + 2^16 in [1, 131070]` (even row, MSB pre-inverted in LUT) and signed `Y1[16:0]` (odd row), feeding `W = C` with static `OPMODE = 0x185` (`j=0`) / `0x195` (`j>0`, `OPMODEREG=0`, `MREG=0`).
+  - **Zero-borrow wire unpacking & single-bit bias cancellation:** Head slices (`j=0`) wire `+2^18` on `C_0[18]`, keeping every 4-DSP sub-chain lane-0 sum strictly positive (`[+12, +1,048,560]`, `P[23:21] === 3'b000`, zero borrow into bit 24). A 4-packet fabric group accumulator adds the 16-odd-stripe `code[1]` `doneB1` popcount and cancels the `16 * 2^19 = 2^23` group bias via `^ 24'h800000`. Each accepted cycle computes `8 x 32 = 256` MACs (`II=1`, `group II=4`). All delay lines use explicit `FDRE` registers (`shreg_extract="no"`, `0` SRL LUTs).
+- **`INTERNAL_CREG` hold-repair option:** Checked-in RTL defaults to `fabricC = true` (`CREG = 0` with a 34-bit resettable `dont_touch` fabric C register) so standalone OOC builds close `0.1 ns` hold uncertainty at `WHS >= 0.000 ns` with identical 9-cycle latency. Configure `-DINTERNAL_CREG=ON` before running `rtl-gen` (or pass `--internal-creg` to `dsp58.Generate`) to emit the `CREG = 1` variant for full-chip `tapa-infer`/SLASH flows.
 
 ## Interfaces and Bit Packing
 
@@ -43,10 +42,10 @@ Target: `xcv80-lsva4737-2MHP-e-S`, Vivado/Vitis 2025.1, `4.0 ns` (250 MHz), `0.1
 
 | Flow | DSP58 | Routed LUT | SRL LUT | FF | Setup Slack (ns) | Hold Slack (ns) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `rtl-impl/internal` (`w2a16_gptq_g128_axis`) | 64 | 3,445 | 0 | 7,365 | `+0.508` | `0.000` |
-| `rtl-impl/integration` (`w2a16_gptq_g128_fixture`) | 64 | 4,073 | 0 | 9,818 | `+0.890` | `0.000` |
-| `ip-check/rtl` (`w2a16_gptq_g128_axis.zip`) | 64 | 3,445 | 0 | 7,365 | `+0.527` | `0.000` |
-| `ip-check/hls` (`dsp58_org_hls_w2a16_gptq_g128_hls_1_0.zip`) | 64 | 4,683 | 0 | 12,471 | `+0.588` | `0.000` |
+| `rtl-impl/internal` (`w2a16_gptq_g128_axis`) | 64 | 2,388 | 0 | 5,829 | `+0.965` | `0.000` |
+| `rtl-impl/integration` (`w2a16_gptq_g128_fixture`) | 64 | 3,015 | 0 | 8,282 | `+0.895` | `+0.005` |
+| `ip-check/rtl` (`w2a16_gptq_g128_axis.zip`) | 64 | 2,388 | 0 | 5,829 | `+0.960` | `0.000` |
+| `ip-check/hls` (`dsp58_org_hls_w2a16_gptq_g128_hls_1_0.zip`) | 64 | 3,667 | 0 | 10,932 | `+0.637` | `+0.002` |
 
 ## Source Layout
 

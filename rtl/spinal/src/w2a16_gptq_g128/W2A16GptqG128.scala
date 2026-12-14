@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 package dsp58.w2a16_gptq_g128
 
-import dsp58.common.{Dsp58Simd, Lut62}
+import dsp58.common.{Dsp58Mac, Lut62}
 import spinal.core._
 
-/** W2A16_GPTQ_G128 dedicated DSP58 TWO24 SIMD engine.
+/** W2A16_GPTQ_G128 dedicated Hybrid DSP58 INT24 ONE58 (M + C) engine.
   *
   * Consumes 32 signed 16-bit BFP-16 activations (`in_act[511:0]`, `X_k` at `16*k +: 16`)
   * and 8 rows x 32 stripes of 2-bit symmetric INT2 weights (`in_weight[511:0]`, row `r`
@@ -12,10 +12,13 @@ import spinal.core._
   * (256 MAC/cycle). Every 4 accepted packets form one 128-element (`G128`) group, emitting
   * 8 exact signed 24-bit partials `sum(w * X)` with 9-cycle enabled latency.
   *
-  * Uses 2,176 `LUT6_2` sites (`Int2PairInitHex` + `Int2SignPairInitHex`) for single-pass
-  * 17-bit two's-complement encoding `w * X = sign_ext24(Y[16:0]) + code[1]`, per-row 4-step
-  * `code[1]` popcount accumulators, 64 multiplier-free `DSP58 TWO24` cascade slices, and
-  * explicit `FDRE` delay lines (`shreg_extract = "no"`, 0 SRLs).
+  * Hybrid multiplier + post-adder co-execution on 64 `DSP58 INT24 ONE58` slices:
+  *  - Even stripes `kA`: dual-row `27x24` multiplier packing `A[26:0] = w1 * 2^24 + w0` x `X_{kA}`.
+  *  - Odd stripes `kC`: `1,088` `LUT6_2` sites (`Int2PairInitHex` + `Int2BiasedSignPairInitHex`)
+  *    feeding port `C` (`W = C`, static `OPMODE = 0x185 / 0x195`, 34-bit `fabricC`) with `+2^16`
+  *    per-DSP bias plus `+2^18` head wire bias (`C_0[18] = 1`), keeping sub-chain lane 0 strictly
+  *    positive (`[+12, +1,048,560]`, zero borrow into bit 24) and cancelling the `2^23` group bias
+  *    via `^ 24'h800000` at the exit (`0` SRL LUTs).
   */
 class W2A16GptqG128Core(fabricC: Boolean = true) extends Component {
     setDefinitionName("w2a16_gptq_g128_core")
@@ -62,30 +65,47 @@ class W2A16GptqG128Core(fabricC: Boolean = true) extends Component {
 
         val take = io.ce && io.in_valid
         val step = Reg(UInt(2 bits)) init(0)
+        step.addAttribute("shreg_extract", "no")
         when(take) { step := step + 1 }
 
         val preW = Reg(Bits(weightBits bits)) init(0)
         preW.addAttribute("shreg_extract", "no")
-        when(io.ce) {
-            preW := (io.in_valid ? io.in_weight | B(0, weightBits bits))
+        val preAct = Reg(Bits(activationBits bits)) init(0)
+        preAct.addAttribute("shreg_extract", "no")
+        when(take) {
+            preW := io.in_weight
+            preAct := io.in_act
         }
+
         val preValid = flag(io.in_valid)
         val preFirst = flag(step === 0)
         val preLast = flag(step === 3)
 
-        val depth = chainLen + 1
-        val validD = (0 until depth).scanLeft(preValid)((v, _) => flag(v))
-        val firstD = (0 until depth).scanLeft(preFirst)((v, _) => flag(v))
-        val lastD = (0 until depth).scanLeft(preLast)((v, _) => flag(v))
+        val ctrlDepth = 7
+        val validD = (0 until ctrlDepth).scanLeft(preValid)((v, _) => flag(v))
+        val firstD = (0 until ctrlDepth).scanLeft(preFirst)((v, _) => flag(v))
+        val lastD = (0 until ctrlDepth).scanLeft(preLast)((v, _) => flag(v))
 
         def code(k: Int, row: Int): Bits = preW(2 * (8 * k + row), 2 bits)
 
-        val xDelayed = (0 until stripes).map(k =>
-            delayFF(io.in_act(k * xBits, xBits bits), (k / 8) + 1)
-        )
+        val xDelayed = (0 until stripes).map { k =>
+            val j = k / 8
+            val slice = preAct(k * xBits, xBits bits)
+            if (j == 0) slice else delayFF(slice, j)
+        }
 
-        /** Build signed 24-bit INT2 operand pair (row 2*m, row 2*m+1) for stripe k (17 LUT6_2s). */
-        def operandPair(m: Int, k: Int): (Bits, Bits) = {
+        /** Pack signed 2-bit pair (w0, w1) into signed 34-bit A with A[26:0] = w1 * 2^24 + w0. */
+        def packDualRowA24(w0: Bits, w1: Bits): Bits = {
+            val w0Sign = w0(1)
+            val top3 = (w1(1) ## w1).asSInt - (B"00" ## w0Sign.asBits).asSInt
+            val mid22 = Mux(w0Sign, B(0x3FFFFF, 22 bits), B(0, 22 bits))
+            val a27 = top3.asBits ## mid22 ## w0
+            val ext7 = Mux(a27(26), B(0x7F, 7 bits), B(0, 7 bits))
+            ext7 ## a27
+        }
+
+        /** Build 17-bit odd-stripe C-port operands (unsigned biased u0_17, signed y1_17) (17 LUT6_2s). */
+        def oddOperandPair17(m: Int, k: Int): (Bits, Bits) = {
             val j = k / 8
             val selEven = wdelay(code(k, 2 * m), j)
             val selOdd = wdelay(code(k, 2 * m + 1), j)
@@ -109,7 +129,7 @@ class W2A16GptqG128Core(fabricC: Boolean = true) extends Component {
 
             val even16 = low16(selEven)
             val odd16 = low16(selOdd)
-            val signLut = new Lut62(Lut62.Int2SignPairInitHex)
+            val signLut = new Lut62(Lut62.Int2BiasedSignPairInitHex)
             signLut.io.I0 := xk(15)
             signLut.io.I1 := selEven(0)
             signLut.io.I2 := selEven(1)
@@ -117,9 +137,7 @@ class W2A16GptqG128Core(fabricC: Boolean = true) extends Component {
             signLut.io.I4 := selOdd(1)
             signLut.io.I5 := True
 
-            val even24 = (signLut.io.O5 ## even16).asSInt.resize(laneBits).asBits
-            val odd24 = (signLut.io.O6 ## odd16).asSInt.resize(laneBits).asBits
-            (even24, odd24)
+            (signLut.io.O5 ## even16, signLut.io.O6 ## odd16)
         }
 
         def popcount(bits: Seq[Bool]): UInt = {
@@ -132,81 +150,103 @@ class W2A16GptqG128Core(fabricC: Boolean = true) extends Component {
                 a.resize(w) + b.resize(w)
             }
         }
-        val b1Done = (0 until rows).map { row =>
-            val rawCnt = popcount((0 until stripes).map(k => code(k, row)(1)))
+
+        val doneB1 = (0 until rows).map { row =>
+            val rawCnt = popcount((0 until stripes / 2).map(q => code(2 * q + 1, row)(1)))
             val popReg = ffStep(rawCnt)
-            val acc = Reg(UInt(8 bits)) init(0)
+            val acc = Reg(UInt(6 bits)) init(0)
             acc.addAttribute("shreg_extract", "no")
+            val doneAcc = Reg(UInt(7 bits)) init(0)
+            doneAcc.addAttribute("shreg_extract", "no")
+            val nextAcc = Mux(firstD(1), popReg.resize(7), acc.resize(7) + popReg.resize(7))
             when(io.ce && validD(1)) {
-                acc := Mux(firstD(1), popReg.resize(8), acc + popReg.resize(8))
+                when(!lastD(1)) { acc := nextAcc.resize(6) }
+                when(lastD(1)) { doneAcc := nextAcc }
             }
-            delayFF(acc, 3)
+            doneAcc
         }
 
         val dsps = (0 until rows / 2).map { m =>
             (0 until subChains).map { c =>
-                val chain = (0 until chainLen).map(_ => new Dsp58Simd(creg = if (fabricC) 0 else 1))
+                val chain = (0 until chainLen).map(_ =>
+                    new Dsp58Mac(creg = if (fabricC) 0 else 1, opmodereg = 0)
+                )
                 for ((dsp, j) <- chain.zipWithIndex) {
                     val kA = 8 * j + 2 * c
                     val kC = kA + 1
-                    val (evenA, oddA) = operandPair(m, kA)
-                    val (evenC, oddC) = operandPair(m, kC)
-                    dsp.connect(io.clk, io.rst, io.ce, subtract = false)
-                    dsp.io.B := evenA
-                    dsp.io.A := B(0, 10 bits) ## oddA
-                    val cPacked = oddC ## evenC
-                    dsp.io.C := B(0, 10 bits) ## (if (fabricC) {
-                        val cReg = Reg(Bits(2 * laneBits bits)) init(0)
+                    val w0A = wdelay(code(kA, 2 * m), j)
+                    val w1A = wdelay(code(kA, 2 * m + 1), j)
+                    val xA = xDelayed(kA)
+                    val (u0C17, y1C17) = oddOperandPair17(m, kC)
+                    dsp.connect(io.clk, io.rst, io.ce, useC = true)
+                    dsp.io.A := packDualRowA24(w0A, w1A)
+                    dsp.io.B := Mux(xA(15), B(0xFF, 8 bits), B(0, 8 bits)) ## xA
+                    val (u0Reg17, y1Reg17) = if (fabricC) {
+                        val cReg = Reg(Bits(34 bits)) init(0)
                         cReg.addAttribute("dont_touch", "yes")
                         cReg.addAttribute("shreg_extract", "no")
-                        when(io.ce) { cReg := cPacked }
-                        cReg
-                    } else cPacked)
-                    dsp.io.PCIN := (if (j == 0) B(0, 58 bits) else chain(j - 1).io.PCOUT)
-                    dsp.io.OPMODE := {
-                        if (j == 0) Dsp58Simd.headOpmode
-                        else if (j < chainLen - 1) Dsp58Simd.chainOpmode
-                        else {
-                            val start = firstD(j) && validD(j)
-                            Mux(start, Dsp58Simd.chainOpmode, Dsp58Simd.accumOpmode)
-                        }
+                        when(io.ce) { cReg := y1C17 ## u0C17 }
+                        (cReg(16 downto 0), cReg(33 downto 17))
+                    } else {
+                        (u0C17, y1C17)
                     }
+                    val lo24 = (if (j == 0) B"0000010" else B"0000000") ## u0Reg17
+                    val hi34 = y1Reg17.asSInt.resize(34).asBits
+                    dsp.io.C := hi34 ## lo24
+                    dsp.io.PCIN := (if (j == 0) B(0, 58 bits) else chain(j - 1).io.PCOUT)
+                    dsp.io.OPMODE := (if (j == 0) Dsp58Mac.headWithCOpmode else Dsp58Mac.chainWithCOpmode)
                 }
                 chain.last
             }
         }
 
-        val captureEnable = lastD(depth) && validD(depth)
-        val captured = (0 until rows).map { row =>
-            (0 until subChains).map { c =>
-                val p = dsps(row / 2)(c).io.P
-                val lane = if (row % 2 == 0) p(0, laneBits bits) else p(laneBits, laneBits bits)
-                val cap = Reg(UInt(laneBits bits)) init(0)
-                cap.addAttribute("shreg_extract", "no")
-                when(io.ce && captureEnable) { cap := lane.asUInt }
-                cap
-            }
-        }
-        val capB1 = (0 until rows).map { row =>
-            val cap = Reg(UInt(8 bits)) init(0)
-            cap.addAttribute("shreg_extract", "no")
-            when(io.ce && captureEnable) { cap := b1Done(row) }
-            cap
-        }
-        val capValid = flag(captureEnable)
-        val sumValid = flag(capValid)
-        val outValidReg = flag(sumValid)
+        val outValidReg = flag(validD(7) && lastD(7))
         val outData = (0 until rows).map { row =>
-            val parts = captured(row)
-            val s01 = Reg(UInt(laneBits bits)) init(0)
-            s01.addAttribute("shreg_extract", "no")
-            when(io.ce && capValid) { s01 := parts(0) + parts(1) }
-            val s23 = Reg(UInt(laneBits bits)) init(0)
-            s23.addAttribute("shreg_extract", "no")
-            when(io.ce && capValid) { s23 := parts(2) + parts(3) + capB1(row).resize(laneBits) }
+            val m = row / 2
+            val isEven = (row % 2) == 0
+            val b1Term = Mux(lastD(5), doneB1(row), U(0, 7 bits))
+            val pktReg = Reg(UInt(laneBits bits)) init(0)
+            pktReg.addAttribute("shreg_extract", "no")
+            val grpAcc = Reg(UInt(laneBits bits)) init(0)
+            grpAcc.addAttribute("shreg_extract", "no")
             val outReg = Reg(UInt(laneBits bits)) init(0)
             outReg.addAttribute("shreg_extract", "no")
-            when(io.ce && sumValid) { outReg := s01 + s23 }
+
+            if (isEven) {
+                val lanes = (0 until subChains).map(c => dsps(m)(c).io.P(20 downto 0).asUInt.resize(22))
+                val s01 = Reg(UInt(22 bits)) init(0)
+                s01.addAttribute("shreg_extract", "no")
+                val s23 = Reg(UInt(22 bits)) init(0)
+                s23.addAttribute("shreg_extract", "no")
+                when(io.ce && validD(5)) {
+                    s01 := lanes(0) + lanes(1)
+                    s23 := lanes(2) + lanes(3) + b1Term.resize(22)
+                }
+                when(io.ce && validD(6)) {
+                    pktReg := s01.resize(laneBits) + s23.resize(laneBits)
+                }
+            } else {
+                val lanes = (0 until subChains).map(c => dsps(m)(c).io.P(44 downto 24).asSInt.resize(22))
+                val s01 = Reg(SInt(22 bits)) init(0)
+                s01.addAttribute("shreg_extract", "no")
+                val s23 = Reg(SInt(22 bits)) init(0)
+                s23.addAttribute("shreg_extract", "no")
+                when(io.ce && validD(5)) {
+                    s01 := lanes(0) + lanes(1)
+                    s23 := lanes(2) + lanes(3) + b1Term.resize(22).asSInt
+                }
+                when(io.ce && validD(6)) {
+                    pktReg := (s01.resize(laneBits) + s23.resize(laneBits)).asUInt
+                }
+            }
+
+            val sum24 = Mux(firstD(7), pktReg, grpAcc + pktReg)
+            when(io.ce && validD(7)) {
+                when(!lastD(7)) { grpAcc := sum24 }
+                when(lastD(7)) {
+                    outReg := (if (isEven) (sum24 ^ U(0x800000, laneBits bits)) else sum24)
+                }
+            }
             outReg
         }
         io.out_valid := outValidReg

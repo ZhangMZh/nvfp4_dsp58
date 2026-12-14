@@ -36,6 +36,19 @@ from reference import (  # noqa: E402
 
 INT2_PAIR_INIT_HEX = "0F33F0003355CC00"
 INT2_SIGN_PAIR_INIT_HEX = "5555AA0058585858"
+INT2_BIASED_SIGN_PAIR_INIT_HEX = "5555AA00A7A7A7A7"
+
+
+def _sext(val: int, bits: int) -> int:
+    v = val & ((1 << bits) - 1)
+    return v - (1 << bits) if (v >> (bits - 1)) else v
+
+
+def _pack_dual_row_a27_int2(c0: int, c1: int) -> int:
+    w0_sign = (c0 >> 1) & 1
+    top3 = (_sext(c1, 2) - w0_sign) & 0x7
+    mid22 = 0x3FFFFF if w0_sign else 0
+    return _sext((top3 << 24) | (mid22 << 2) | (c0 & 3), 27)
 
 
 class W2A16GptqG128Tests(unittest.TestCase):
@@ -154,6 +167,92 @@ class W2A16GptqG128Tests(unittest.TestCase):
                 self.assertAlmostEqual(hw, ref, places=10)
         seen = {c for _, _, mat in directed_groups() for row in mat for c in row}
         self.assertEqual(seen, {0, 1, 2, 3})
+
+    def test_hybrid_one58_a27_biased_c_and_zero_borrow(self):
+        """Verify Hybrid INT24 ONE58 A27=w1*2^24+w0, biased C, P[23:21]==0, and ^0x800000."""
+        for c0 in range(4):
+            for c1 in range(4):
+                a27 = _pack_dual_row_a27_int2(c0, c1)
+                self.assertEqual(a27, (decode_int2_code(c1) << 24) + decode_int2_code(c0))
+                self.assertTrue(-(1 << 26) <= a27 <= (1 << 26) - 1)
+
+        def encode_c58(x: int, ce: int, co: int, is_head: bool) -> int:
+            xb = x & 0xFFFF
+            ye, yo = 0, 0
+            for b in range(8):
+                i0 = 0 if b == 0 else ((xb >> (2 * b - 1)) & 1)
+                i1, i2 = (xb >> (2 * b)) & 1, (xb >> (2 * b + 1)) & 1
+                o5, o6 = eval_lut62(INT2_PAIR_INIT_HEX, i0, i1, i2, ce & 1, (ce >> 1) & 1)
+                ye |= (o5 << (2 * b)) | (o6 << (2 * b + 1))
+                o5, o6 = eval_lut62(INT2_PAIR_INIT_HEX, i0, i1, i2, co & 1, (co >> 1) & 1)
+                yo |= (o5 << (2 * b)) | (o6 << (2 * b + 1))
+            u0_msb, y1_msb = eval_lut62(
+                INT2_BIASED_SIGN_PAIR_INIT_HEX,
+                (xb >> 15) & 1,
+                ce & 1,
+                (ce >> 1) & 1,
+                co & 1,
+                (co >> 1) & 1,
+            )
+            u0 = (u0_msb << 16) | ye
+            self.assertTrue(1 <= u0 <= 131070)
+            y1 = _sext((y1_msb << 16) | yo, 17)
+            lo24 = u0 | ((1 << 18) if is_head else 0)
+            return _sext(((y1 & ((1 << 34) - 1)) << 24) | lo24, 58)
+
+        rng = random.Random(0x216128)
+        trials = [
+            ([xv] * GROUP, [ce] * GROUP, [co] * GROUP)
+            for xv in (-32767, -32640, 0, 32640, 32767)
+            for ce in range(4)
+            for co in range(4)
+        ]
+        for _ in range(128):
+            trials.append(
+                (
+                    [rng.randint(-32767, 32767) for _ in range(GROUP)],
+                    [rng.randrange(4) for _ in range(GROUP)],
+                    [rng.randrange(4) for _ in range(GROUP)],
+                )
+            )
+        for xs, ce_vec, co_vec in trials:
+            done_b1_e = sum((ce_vec[32 * s + 2 * q + 1] >> 1) & 1 for s in range(4) for q in range(16))
+            done_b1_o = sum((co_vec[32 * s + 2 * q + 1] >> 1) & 1 for s in range(4) for q in range(16))
+            acc_e, acc_o = 0, 0
+            for step in range(4):
+                base = 32 * step
+                le, lo = [], []
+                for c in range(4):
+                    p58 = 0
+                    for j in range(4):
+                        ka = base + 8 * j + 2 * c
+                        kc = ka + 1
+                        p58 = _sext(
+                            p58
+                            + _pack_dual_row_a27_int2(ce_vec[ka], co_vec[ka]) * xs[ka]
+                            + encode_c58(xs[kc], ce_vec[kc], co_vec[kc], j == 0),
+                            58,
+                        )
+                    p_bits = p58 & ((1 << 58) - 1)
+                    self.assertEqual((p_bits >> 21) & 0x7, 0)
+                    le.append(p_bits & ((1 << 21) - 1))
+                    lo.append(_sext((p_bits >> 24) & ((1 << 21) - 1), 21))
+                s01_e = le[0] + le[1]
+                s23_e = le[2] + le[3] + (done_b1_e if step == 3 else 0)
+                s01_o = lo[0] + lo[1]
+                s23_o = lo[2] + lo[3] + (done_b1_o if step == 3 else 0)
+                self.assertTrue(0 <= s01_e < (1 << 22) and 0 <= s23_e < (1 << 22))
+                self.assertTrue(-(1 << 21) <= s01_o < (1 << 21) and -(1 << 21) <= s23_o < (1 << 21))
+                acc_e = (acc_e + s01_e + s23_e) & 0xFFFFFF
+                acc_o = (acc_o + s01_o + s23_o) & 0xFFFFFF
+            self.assertEqual(
+                _sext(acc_e ^ 0x800000, 24),
+                sum(decode_int2_code(c) * x for c, x in zip(ce_vec, xs)),
+            )
+            self.assertEqual(
+                _sext(acc_o, 24),
+                sum(decode_int2_code(c) * x for c, x in zip(co_vec, xs)),
+            )
 
 
 if __name__ == "__main__":
