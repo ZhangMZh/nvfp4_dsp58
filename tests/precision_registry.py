@@ -34,4 +34,16 @@ PRECISIONS = {
         inline_block_scaling=True,
         weight_scale_per_tensor=False,
     ),
+    "W2A16_GPTQ_G128": PrecisionSpec(
+        name="W2A16_GPTQ_G128",
+        slug="w2a16_gptq_g128",
+        precision_id=216128,
+        weight_bits=2,
+        act_bits=16,
+        weight_scale_group_size=128,
+        act_scale_group_size=128,
+        compute_group_size=128,
+        inline_block_scaling=False,
+        weight_scale_per_tensor=False,
+    ),
 }
