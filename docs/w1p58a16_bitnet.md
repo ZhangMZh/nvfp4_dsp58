@@ -1,6 +1,6 @@
 # `W1P58A16_BITNET` (`w1p58a16_bitnet`)
 
-Dedicated Versal DSP58 `TWO24` SIMD matrix-vector group engine specialized for BitNet 1.58-bit ternary weights (`w in {-1, 0, +1}`, per-tensor `[rows, 1]` BF16 weight scale) multiplied by 16-bit BFP-16 activations (`G128` shared exponent).
+Dedicated Versal DSP58 `INT24 ONE58` Hybrid (`M + C`) matrix-vector group engine specialized for BitNet 1.58-bit ternary weights (`w in {-1, 0, +1}`, per-tensor `[rows, 1]` BF16 weight scale) multiplied by 16-bit BFP-16 activations (`G128` shared exponent).
 
 ## Precision Metadata
 
@@ -16,11 +16,11 @@ Dedicated Versal DSP58 `TWO24` SIMD matrix-vector group engine specialized for B
 ## Datapath Architecture
 
 - **Ternary weight encoding:** Encodes `w in {-1, 0, +1}` as `{2'b11, 2'b00, 2'b01}`. Code `2'b10` is strictly forbidden (validated by the Python oracle and C-model).
-- **4-input ternary `LUT6_2` optimization (`2,048` primitives, zero `signLut`):** Because ternary weights never compute `-2*X`, the 5th LUT shift input `X[2b-1]` is eliminated (`I4 = 0`):
-  - `2,048` 4-input `TernaryPairInitHex = "33C033C055A055A0"` `LUT6_2` primitives compute `O5 = (c0 | c1) & (x0 ^ c1)` and `O6 = (c0 | c1) & (x1 ^ c1)`.
-  - All `128` `signLut` sites required by `w2a16_gptq_g128` are removed and replaced by direct wire sign-extension from `out(15)` to 24 bits (verified exhaustively across all `65,535` signed values `|X| <= 32767`).
-  - Compared to `w2a16_gptq_g128`, this eliminates `128` routed LUTs (`3,317` vs `3,445`) and reduces input fan-in/routing congestion, improving setup timing slack on V80.
-- **64 multiplier-free `DSP58 TWO24` SIMD slices:** Identical 4 row-pairs x 4 sub-chains x length-4 `PCOUT -> PCIN` cascade topology (`256 MAC/cycle`, `0` SRL LUTs) and `INTERNAL_CREG` option (`fabricC = true` default for OOC hold closure; `-DINTERNAL_CREG=ON` / `--internal-creg` for full-chip `CREG = 1` flows).
+- **Hybrid `INT24 ONE58` multiplier + 4-input ternary `LUT6_2` co-execution (`64` `DSP58` slices, `1,024` `LUT6_2`s, zero `signLut`):**
+  - **Even stripes `kA` (hardware `27x24` multiplier `M`):** Packs two ternary rows `(w0, w1)` into `A[26:0] = w1 * 2^24 + w0` multiplied by signed 16-bit `X_{kA}` on `B`, eliminating half of all fabric `LUT6_2` encoders (`-1,024` `LUT6_2`s).
+  - **Odd stripes `kC` (4-input `LUT6_2` + port `C`):** Because ternary weights never compute `-2*X`, the 5th LUT shift input `X[2b-1]` and all `64` odd-stripe `signLut` sites are eliminated (`1,024` 4-input `TernaryPairInitHex` / `TernaryBiasedMsbPairInitHex` primitives, encoding `U0[15:0] = Y0 + 2^15` on even rows and signed `Y1[15:0]` on odd rows into `W = C` with static `OPMODE = 0x185 / 0x195`, `OPMODEREG=0`, `MREG=0`).
+  - **Zero-borrow wire unpacking & single-bit bias cancellation:** Head slices (`j=0`) wire `+3*2^17` on `C_0[18:17] = 2'b11`, keeping sub-chain lane-0 sums strictly positive (`[+262,148, +786,424]`, `P[23:21] === 3'b000`, zero borrow into bit 24) and cancelling the `2^23` group bias via `^ 24'h800000` (`256 MAC/cycle`, `0` SRL LUTs). Compared to `w2a16_gptq_g128`, removing all `64` `signLut` sites and shrinking `fabricC` from `34` to `32` bits saves `64` routed LUTs and `128` FFs.
+- **`INTERNAL_CREG` hold-repair option:** Checked-in RTL defaults to `fabricC = true` (`CREG = 0` with a 32-bit resettable `dont_touch` fabric C register) for OOC `0.1 ns` hold closure (`WHS >= 0.000 ns`); `-DINTERNAL_CREG=ON` / `--internal-creg` emits the `CREG = 1` variant for full-chip flows.
 
 ## Interfaces and Bit Packing
 
@@ -42,10 +42,10 @@ Target: `xcv80-lsva4737-2MHP-e-S`, Vivado/Vitis 2025.1, `4.0 ns` (250 MHz), `0.1
 
 | Flow | DSP58 | Routed LUT | SRL LUT | FF | Setup Slack (ns) | Hold Slack (ns) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `rtl-impl/internal` (`w1p58a16_bitnet_axis`) | 64 | 3,317 (`-128` vs W2A16) | 0 | 7,365 | `+0.953` | `0.000` |
-| `rtl-impl/integration` (`w1p58a16_bitnet_fixture`) | 64 | 3,946 (`-127` vs W2A16) | 0 | 9,818 | `+0.707` | `0.000` |
-| `ip-check/rtl` (`w1p58a16_bitnet_axis.zip`) | 64 | 3,317 (`-128` vs W2A16) | 0 | 7,365 | `+1.049` | `0.000` |
-| `ip-check/hls` (`dsp58_org_hls_w1p58a16_bitnet_hls_1_0.zip`) | 64 | 4,556 (`-127` vs W2A16) | 0 | 12,471 | `+0.734` | `0.000` |
+| `rtl-impl/internal` (`w1p58a16_bitnet_axis`) | 64 | 2,324 (`-64` vs W2A16) | 0 | 5,701 (`-128` vs W2A16) | `+0.745` | `+0.002` |
+| `rtl-impl/integration` (`w1p58a16_bitnet_fixture`) | 64 | 2,953 (`-62` vs W2A16) | 0 | 8,154 (`-128` vs W2A16) | `+0.779` | `0.000` |
+| `ip-check/rtl` (`w1p58a16_bitnet_axis.zip`) | 64 | 2,324 (`-64` vs W2A16) | 0 | 5,701 (`-128` vs W2A16) | `+0.743` | `+0.002` |
+| `ip-check/hls` (`dsp58_org_hls_w1p58a16_bitnet_hls_1_0.zip`) | 64 | 3,602 (`-65` vs W2A16) | 0 | 10,804 (`-128` vs W2A16) | `+0.572` | `+0.001` |
 
 ## Source Layout
 
