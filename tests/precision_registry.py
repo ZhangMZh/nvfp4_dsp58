@@ -70,4 +70,16 @@ PRECISIONS = {
         inline_block_scaling=False,
         weight_scale_per_tensor=False,
     ),
+    "W1A16_BINARY_G256": PrecisionSpec(
+        name="W1A16_BINARY_G256",
+        slug="w1a16_binary_g256",
+        precision_id=116256,
+        weight_bits=1,
+        act_bits=16,
+        weight_scale_group_size=256,
+        act_scale_group_size=256,
+        compute_group_size=256,
+        inline_block_scaling=False,
+        weight_scale_per_tensor=False,
+    ),
 }

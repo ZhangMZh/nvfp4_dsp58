@@ -1,0 +1,52 @@
+{
+    "c_function_name": "w1a16_binary_g256_rtl",
+    "rtl_top_module_name": "w1a16_binary_g256_rtl",
+    "c_files": [
+        {"c_file": "@ROOT@/hls/src/w1a16_binary_g256/model.cpp", "cflag": "-std=c++14 -DAP_INT_MAX_W=2048 -I@ROOT@/hls/include @PRECISION_CFLAGS@"}
+    ],
+    "rtl_files": [
+        "@ROOT@/rtl/generated/w1a16_binary_g256/w1a16_binary_g256_core.sv",
+        "@ROOT@/rtl/generated/w1a16_binary_g256/w1a16_binary_g256_rtl.sv"
+    ],
+    "c_parameters": [
+        {
+            "c_name": "act",
+            "c_port_direction": "in",
+            "rtl_ports": {
+                "FIFO_empty_flag": "act_empty_n",
+                "FIFO_read_enable": "act_read",
+                "FIFO_data_read_in": "act_dout"
+            }
+        },
+        {
+            "c_name": "weight",
+            "c_port_direction": "in",
+            "rtl_ports": {
+                "FIFO_empty_flag": "weight_empty_n",
+                "FIFO_read_enable": "weight_read",
+                "FIFO_data_read_in": "weight_dout"
+            }
+        },
+        {
+            "c_name": "output",
+            "c_port_direction": "out",
+            "rtl_ports": {
+                "FIFO_full_flag": "output_full_n",
+                "FIFO_write_enable": "output_write",
+                "FIFO_data_write_out": "output_din"
+            }
+        }
+    ],
+    "rtl_common_signal": {
+        "module_clock": "ap_clk",
+        "module_reset": "ap_rst",
+        "module_clock_enable": "ap_ce",
+        "ap_ctrl_chain_protocol_idle": "",
+        "ap_ctrl_chain_protocol_start": "",
+        "ap_ctrl_chain_protocol_ready": "",
+        "ap_ctrl_chain_protocol_done": "",
+        "ap_ctrl_chain_protocol_continue": ""
+    },
+    "rtl_performance": {"latency": "@CORE_LATENCY@", "II": "@GROUP_II@"},
+    "rtl_resource_usage": {"FF": "@CORE_FF@", "LUT": "@FIFO_LUT@", "BRAM": "0", "URAM": "0", "DSP": "@DSP_TOTAL@"}
+}

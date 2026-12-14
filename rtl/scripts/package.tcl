@@ -25,6 +25,9 @@ if {$slug eq "nvfp4_block16"} {
 } elseif {$slug eq "w3a16_gptq_g128"} {
     set_property display_name {W3A16_GPTQ_G128 Dual-Row DSP58 INT24 Engine} $core
     set_property description {Nine-cycle exact 8x128 BFP-16 x INT3 group dot engine; 128 MAC/cycle, 64 DSP58 INT24 ONE58 27x24 multipliers packing 2 rows per DSP, 0 SRLs. Dual 256b act / 384b weight AXIS inputs; 200b (8xint25) output per 8 packets.} $core
+} elseif {$slug eq "w1a16_binary_g256"} {
+    set_property display_name {W1A16_BINARY_G256 Paired DSP58 TWO24 SIMD Engine} $core
+    set_property description {Nine-cycle exact 16x256 BFP-16 x Binary {-1,+1} group dot engine; 512 MAC/cycle, 8 MAC/DSP on 64 DSP58 TWO24 SIMD slices with shared S+/S- 2-stripe pairing, 0 SRLs. Dual 512b act/weight AXIS inputs; 384b (16xint24) output per 8 packets.} $core
 } else {
     error "Unknown precision slug for packaging: $slug"
 }

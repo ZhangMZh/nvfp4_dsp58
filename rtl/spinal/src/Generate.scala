@@ -2,6 +2,7 @@
 package dsp58
 
 import dsp58.nvfp4_block16.{Nvfp4Block16Axis, Nvfp4Block16Fifo}
+import dsp58.w1a16_binary_g256.{W1A16BinaryG256Axis, W1A16BinaryG256Fifo}
 import dsp58.w1p58a16_bitnet.{W1P58A16BitnetAxis, W1P58A16BitnetFifo}
 import dsp58.w2a16_gptq_g128.{W2A16GptqG128Axis, W2A16GptqG128Fifo}
 import dsp58.w3a16_gptq_g128.{W3A16GptqG128Axis, W3A16GptqG128Fifo}
@@ -11,14 +12,14 @@ import java.nio.file.{Files, Paths}
 object Generate {
     def main(args: Array[String]): Unit = {
         require(args.length >= 3 && args(1) == "--precision",
-            "Usage: dsp58.Generate OUTPUT_DIRECTORY --precision <nvfp4_block16|w2a16_gptq_g128|w1p58a16_bitnet|w3a16_gptq_g128> [--internal-creg]")
+            "Usage: dsp58.Generate OUTPUT_DIRECTORY --precision <nvfp4_block16|w2a16_gptq_g128|w1p58a16_bitnet|w3a16_gptq_g128|w1a16_binary_g256> [--internal-creg]")
         val output = Paths.get(args(0)).toAbsolutePath
         val slug = args(2).toLowerCase
         val extra = args.drop(3).toSet
         require(extra.subsetOf(Set("--internal-creg")),
             s"Unknown generator flags: ${(extra -- Set("--internal-creg")).mkString(", ")}")
         val internalCreg = extra.contains("--internal-creg")
-        val cregSlugs = Set("w2a16_gptq_g128", "w1p58a16_bitnet")
+        val cregSlugs = Set("w2a16_gptq_g128", "w1p58a16_bitnet", "w1a16_binary_g256")
         require(!internalCreg || cregSlugs.contains(slug),
             s"--internal-creg is only valid for ${cregSlugs.toSeq.sorted.mkString(", ")}")
 
@@ -45,6 +46,9 @@ object Generate {
             case "w3a16_gptq_g128" =>
                 config.generateSystemVerilog(new W3A16GptqG128Axis)
                 config.generateSystemVerilog(new W3A16GptqG128Fifo)
+            case "w1a16_binary_g256" =>
+                config.generateSystemVerilog(new W1A16BinaryG256Axis(fabricC = !internalCreg))
+                config.generateSystemVerilog(new W1A16BinaryG256Fifo(fabricC = !internalCreg))
             case other =>
                 throw new IllegalArgumentException(s"Unsupported precision slug: $other")
         }

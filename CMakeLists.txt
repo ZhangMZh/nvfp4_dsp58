@@ -10,7 +10,7 @@ set(ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 set(BUILD "${CMAKE_CURRENT_BINARY_DIR}")
 set(PART "xcv80-lsva4737-2MHP-e-S" CACHE STRING "AMD Versal device part")
 set(PRECISION "NVFP4_BLOCK16" CACHE STRING
-    "Quantization precision: NVFP4_BLOCK16, W2A16_GPTQ_G128, W1P58A16_BITNET, W3A16_GPTQ_G128")
+    "Quantization precision: NVFP4_BLOCK16, W2A16_GPTQ_G128, W1P58A16_BITNET, W3A16_GPTQ_G128, W1A16_BINARY_G256")
 set(CLOCK_NS "" CACHE STRING "Clock period in nanoseconds (empty = precision default)")
 option(INTERNAL_CREG "Use DSP58 internal CREG=1 when generating TWO24 SIMD RTL" OFF)
 
