@@ -1,7 +1,8 @@
 # Hard Rules
 
-Binding for every agent and human, whatever the task. Orientation and
-setup: `README.md`; user and developer docs: `docs/src/`.
+Binding for every agent and human, whatever the task. Orientation and setup: `README.md`; user and developer docs: `docs/`.
+
+Run build and verification commands via `zsh -lic '<command>'` (Vitis 2025.1, Vivado 2025.1, SLASH, VRT, and TAPA paths are configured in `.zshrc`).
 
 ## Architecture & Source Invariants
 
@@ -10,7 +11,7 @@ setup: `README.md`; user and developer docs: `docs/src/`.
 - Never hand-edit `rtl/generated/<slug>/`. Edit `rtl/spinal/src/`, regenerate affected precisions sequentially via `rtl-gen` before running any RTL consumer, and include the regenerated files with the Scala change.
 - Never run `rtl-gen` concurrently with simulation, implementation, or packaging, and never run the same CMake target concurrently inside one build directory.
 - Keep `hls/include/dsp58/` strictly C++14-compatible and follow `.clang-format` for C++. Use four-space indentation and descriptive `snake_case` (PascalCase for Scala classes).
-- Keep Python `unittest` oracles and RTL/HLS scoreboards independent of the implementation; never weaken exhaustive/boundary coverage, steady input `II=1`, fixed latencies (`NVFP4_BLOCK16`: 5/7/9; `W2A16_GPTQ_G128` and `W1P58A16_BITNET`: 9/11/13 clocks), or `0` SRL LUTs on A16 datapaths.
+- Keep Python `unittest` oracles and RTL/HLS scoreboards independent of the implementation; never weaken exhaustive/boundary coverage, steady input `II=1`, fixed latencies (`NVFP4_BLOCK16`: 5/7/9; A16 precisions `W2A16_GPTQ_G128`, `W1P58A16_BITNET`, `W3A16_GPTQ_G128`, and `W1A16_BINARY_G256`: 9/11/13 clocks), or `0` SRL LUTs on A16 datapaths.
 - Distribute project-owned code under `LICENSE` with SPDX headers. Never relabel third-party or AMD-generated files as MIT; preserve original notices and verify redistribution terms before shipping IP archives.
 
 ## Verification & Reporting
@@ -23,7 +24,7 @@ setup: `README.md`; user and developer docs: `docs/src/`.
 
 - Use Conventional Commits: `<type>(<scope>): <imperative lowercase summary>` (subject <= 72 chars, no trailing period).
 - Allowed types: `feat`, `fix`, `perf`, `refactor`, `test`, `build`, `docs`, `chore`.
-- Preferred scopes: precision slug (`nvfp4_block16`, `w2a16_gptq_g128`, `w1p58a16_bitnet`), layer (`rtl`, `hls`, `tests`, `build`, `docs`), or omit scope for repo-wide changes.
+- Preferred scopes: precision slug (`nvfp4_block16`, `w2a16_gptq_g128`, `w1p58a16_bitnet`, `w3a16_gptq_g128`, `w1a16_binary_g256`), layer (`rtl`, `hls`, `tests`, `build`, `docs`), or omit scope for repo-wide changes.
 - Keep each commit focused on one logical change; always commit regenerated `rtl/generated/<slug>/` files together with the `rtl/spinal/src/` edit that produced them.
 - Never commit or include in `dist` any build outputs (`build*/`), caches, `experiments/`, Vivado/Vitis logs/journals, or proprietary AMD files.
 
