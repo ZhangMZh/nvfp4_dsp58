@@ -7,7 +7,8 @@
 // Select exactly one active precision macro:
 //   DSP58_PRECISION_NVFP4_BLOCK16   : W4A4 E2M1 x E2M1, inline E4M3 block-16 scaling
 //   DSP58_PRECISION_W2A16_GPTQ_G128 : W2 INT2 GPTQ (G128 BF16 scale) x A16 BFP-16 (G128)
-//   DSP58_PRECISION_W1P58A16_BITNET : W1.58 ternary BitNet (per-tensor BF16 scale) x A16 BFP-16 (G128)
+//   DSP58_PRECISION_W1P58A16_BITNET   : W1.58 ternary BitNet (per-tensor BF16 scale) x A16 BFP-16 (G128)
+//   DSP58_PRECISION_W3A16_GPTQ_G128   : W3 INT3 GPTQ (G128 BF16 scale) x A16 BFP-16 (G128)
 
 namespace dsp58 {
 
@@ -18,6 +19,7 @@ enum class precision_t : std::uint32_t {
     nvfp4_block16 = 10416U,
     w2a16_gptq_g128 = 216128U,
     w1p58a16_bitnet = 15816U,
+    w3a16_gptq_g128 = 316128U,
 };
 
 enum class scale_format_t : std::uint8_t {
@@ -68,14 +70,29 @@ template <> struct precision_traits<precision_t::w1p58a16_bitnet> {
     static constexpr scale_format_t kActScaleFormat = scale_format_t::bfp16_exp8;
 };
 
+template <> struct precision_traits<precision_t::w3a16_gptq_g128> {
+    static constexpr const char *kName = "W3A16_GPTQ_G128";
+    static constexpr unsigned kWeightBits = 3U;
+    static constexpr unsigned kActBits = 16U;
+    static constexpr unsigned kWeightScaleGroupSize = 128U;
+    static constexpr unsigned kActScaleGroupSize = 128U;
+    static constexpr unsigned kComputeGroupSize = 128U;
+    static constexpr bool kInlineBlockScaling = false;
+    static constexpr bool kWeightScalePerTensor = false;
+    static constexpr scale_format_t kWeightScaleFormat = scale_format_t::bf16;
+    static constexpr scale_format_t kActScaleFormat = scale_format_t::bfp16_exp8;
+};
+
 #if defined(DSP58_PRECISION_NVFP4_BLOCK16)
 constexpr precision_t kActivePrecision = precision_t::nvfp4_block16;
 #elif defined(DSP58_PRECISION_W2A16_GPTQ_G128)
 constexpr precision_t kActivePrecision = precision_t::w2a16_gptq_g128;
 #elif defined(DSP58_PRECISION_W1P58A16_BITNET)
 constexpr precision_t kActivePrecision = precision_t::w1p58a16_bitnet;
+#elif defined(DSP58_PRECISION_W3A16_GPTQ_G128)
+constexpr precision_t kActivePrecision = precision_t::w3a16_gptq_g128;
 #else
-#error "Define one DSP58_PRECISION_* macro (NVFP4_BLOCK16, W2A16_GPTQ_G128, or W1P58A16_BITNET)"
+#error "Define one DSP58_PRECISION_* macro (NVFP4_BLOCK16, W2A16_GPTQ_G128, W1P58A16_BITNET, or W3A16_GPTQ_G128)"
 #endif
 
 using active_precision = precision_traits<kActivePrecision>;
