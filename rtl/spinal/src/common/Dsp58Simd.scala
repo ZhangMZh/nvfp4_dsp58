@@ -7,16 +7,17 @@ import spinal.core._
   *
   * Lane 0 = P[23:0] adds B[23:0] and C[23:0]; lane 1 = P[47:24] adds A[23:0] and C[47:24]
   * (X = A:B, Y = C). ALUMODE is static: 0000 for Z + W + X + Y, 0011 for Z - (W + X + Y).
-  * OPMODE is dynamic and registered (OPMODEREG = 1) alongside AREG/BREG/CREG.
+  * CREG and OPMODEREG are configurable (static packet-mode cascades use OPMODEREG = 0).
   */
-class Dsp58Simd(creg: Int = 1) extends BlackBox {
+class Dsp58Simd(creg: Int = 1, opmodereg: Int = 1) extends BlackBox {
     setDefinitionName("DSP58")
     noIoPrefix()
     addGeneric("DSP_MODE", "INT24")
     addGeneric("USE_SIMD", "TWO24")
     addGeneric("USE_MULT", "NONE")
     addGeneric("CREG", creg)
-    Seq("AREG", "ACASCREG", "BREG", "BCASCREG", "PREG", "OPMODEREG").foreach(addGeneric(_, 1))
+    addGeneric("OPMODEREG", opmodereg)
+    Seq("AREG", "ACASCREG", "BREG", "BCASCREG", "PREG").foreach(addGeneric(_, 1))
     Seq("MREG", "ADREG", "DREG", "INMODEREG", "ALUMODEREG", "CARRYINREG", "CARRYINSELREG")
         .foreach(addGeneric(_, 0))
 

@@ -47,4 +47,10 @@ object Lut62 {
     //   O6 = Y[1] = ((c0 ^ c1) ? sm[1] : sp[1]) ^ c0 = ((I3 ^ I4) ? I2 : I1) ^ I3
     // Inputs: I0 = sp[0], I1 = sp[1], I2 = sm[1], I3 = c0, I4 = c1, I5 = 1.
     val BinaryLsbPairInitHex = "33F00FCC55AA55AA"
+
+    // W3A16_GPTQ_G128 (INT3 w = -4*b2 + 2*b1 + b0) dual-row LSB Y[0] sharing X[0]:
+    //   O5 = Y_even[0] = (even_b0 & X[0]) ^ even_b2 = (I1 & I0) ^ I2
+    //   O6 = Y_odd[0]  = (odd_b0  & X[0]) ^ odd_b2  = (I3 & I0) ^ I4
+    // Inputs: I0 = X[0], I1 = even_b0, I2 = even_b2, I3 = odd_b0, I4 = odd_b2, I5 = 1.
+    val Int3LsbPairInitHex = "55FFAA0078787878"
 }
