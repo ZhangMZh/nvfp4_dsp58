@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: MIT
 `timescale 1ns/1ps
-// Direct core scoreboard for w3a16_gptq_g128_core (latency 9, packet II=1, group II=8, CE pauses, mid-group reset).
+// Direct core scoreboard for w3a16_gptq_g128_core (latency 9, multi-rate 4x512b act + 6x512b weight per 8-step group, CE pauses, mid-group reset).
 module tb_core #(
     parameter integer PACKET_COUNT = 16384,
     parameter integer GROUP_COUNT = 2048
 );
-    localparam integer ACT_WIDTH = 256, WEIGHT_WIDTH = 384, OUTPUT_WIDTH = 200;
-    localparam integer STEPS = 8;
+    localparam integer ACT_WIDTH = 512, WEIGHT_WIDTH = 512, OUTPUT_WIDTH = 200;
+    localparam integer STEPS = 8, ACT_BEATS = 4, WEIGHT_BEATS = 6;
+    localparam integer ACT_TOTAL = ACT_BEATS * GROUP_COUNT;
+    localparam integer WEIGHT_TOTAL = WEIGHT_BEATS * GROUP_COUNT;
     localparam integer CORE_LATENCY = 9;
 
     reg clk = 0;
     always #2.0 clk = ~clk;
-    reg rst = 1, ce = 0, in_valid = 0;
+    reg rst = 1, ce = 0;
+    reg in_act_valid = 0, in_weight_valid = 0;
+    wire in_act_ready, in_weight_ready;
     reg [ACT_WIDTH-1:0] in_act = 0;
     reg [WEIGHT_WIDTH-1:0] in_weight = 0;
     wire out_valid;
@@ -19,16 +23,22 @@ module tb_core #(
 
     w3a16_gptq_g128_core dut (.*);
 
-    reg [ACT_WIDTH+WEIGHT_WIDTH-1:0] packets[0:PACKET_COUNT-1];
+    reg [639:0] packets[0:PACKET_COUNT-1];
+    reg [ACT_WIDTH-1:0] act_words[0:ACT_TOTAL-1];
+    reg [WEIGHT_WIDTH-1:0] weight_words[0:WEIGHT_TOTAL-1];
     reg [OUTPUT_WIDTH-1:0] expected_groups[0:GROUP_COUNT-1];
     reg [OUTPUT_WIDTH-1:0] exp_q[0:GROUP_COUNT-1];
+    integer act_accept_en[0:ACT_TOTAL-1];
+    integer weight_accept_en[0:WEIGHT_TOTAL-1];
     integer accepted_at[0:GROUP_COUNT-1];
 
-    integer cycle, pkt_idx = 0, step_in_grp = 0;
+    integer g, s, cycle;
+    integer act_idx = 0, weight_idx = 0, queued_grp = 0;
     integer head = 0, tail = 0, enabled_cycle = 0;
     integer seed = 31612801, outputs = 0, final_outputs = 0;
     integer held_checks = 0, reset_ce_checks = 0, latency_checks = 0, dropped = 0;
     integer empty_cycles = 0;
+    reg [1535:0] half_blk;
     reg previous_valid;
     reg [OUTPUT_WIDTH-1:0] previous_data;
     string packets_file, expected_file;
@@ -40,6 +50,25 @@ module tb_core #(
             $fatal(1, "Missing or inconsistent vectors");
         $readmemh(packets_file, packets, 0, PACKET_COUNT - 1);
         $readmemh(expected_file, expected_groups, 0, GROUP_COUNT - 1);
+        for (g = 0; g < GROUP_COUNT; g = g + 1) begin
+            for (s = 0; s < ACT_BEATS; s = s + 1) begin
+                act_words[ACT_BEATS * g + s] = {
+                    packets[STEPS * g + 2 * s + 1][255:0],
+                    packets[STEPS * g + 2 * s][255:0]
+                };
+            end
+            for (s = 0; s < 2; s = s + 1) begin
+                half_blk = {
+                    packets[STEPS * g + 4 * s + 3][639:256],
+                    packets[STEPS * g + 4 * s + 2][639:256],
+                    packets[STEPS * g + 4 * s + 1][639:256],
+                    packets[STEPS * g + 4 * s][639:256]
+                };
+                weight_words[WEIGHT_BEATS * g + 3 * s + 0] = half_blk[511:0];
+                weight_words[WEIGHT_BEATS * g + 3 * s + 1] = half_blk[1023:512];
+                weight_words[WEIGHT_BEATS * g + 3 * s + 2] = half_blk[1535:1024];
+            end
+        end
         repeat (40) @(negedge clk);
 
         for (cycle = 0; cycle < PACKET_COUNT * 16 + 20000; cycle = cycle + 1) begin
@@ -49,14 +78,10 @@ module tb_core #(
                 ce = 0;
             if (cycle >= 600 && cycle < 700)
                 ce = 0;
-            in_valid = !rst && pkt_idx < PACKET_COUNT && (cycle < 256 || (($random(seed) & 3) != 0));
-            if (ce && in_valid) begin
-                in_act = packets[pkt_idx][ACT_WIDTH-1:0];
-                in_weight = packets[pkt_idx][ACT_WIDTH+WEIGHT_WIDTH-1:ACT_WIDTH];
-            end else begin
-                in_act = {8{$random(seed)}};
-                in_weight = {12{$random(seed)}};
-            end
+            in_act_valid = !rst && act_idx < ACT_TOTAL && (cycle < 256 || (($random(seed) & 3) != 0));
+            in_weight_valid = !rst && weight_idx < WEIGHT_TOTAL && (cycle < 256 || (($random(seed) & 3) != 0));
+            in_act = (ce && in_act_valid) ? act_words[act_idx] : {16{$random(seed)}};
+            in_weight = (ce && in_weight_valid) ? weight_words[weight_idx] : {16{$random(seed)}};
             previous_valid = out_valid;
             previous_data = out_data;
             @(posedge clk);
@@ -64,11 +89,15 @@ module tb_core #(
                 dropped = dropped + (tail - head);
                 head = 0;
                 tail = 0;
-                step_in_grp = 0;
-                if (cycle == 311)
-                    pkt_idx = ((pkt_idx + STEPS - 1) / STEPS) * STEPS;
-                else if (cycle == 997) begin
-                    pkt_idx = 0;
+                if (cycle == 311) begin
+                    queued_grp = ((act_idx + ACT_BEATS - 1) / ACT_BEATS > (weight_idx + WEIGHT_BEATS - 1) / WEIGHT_BEATS) ?
+                                 ((act_idx + ACT_BEATS - 1) / ACT_BEATS) : ((weight_idx + WEIGHT_BEATS - 1) / WEIGHT_BEATS);
+                    act_idx = queued_grp * ACT_BEATS;
+                    weight_idx = queued_grp * WEIGHT_BEATS;
+                end else if (cycle == 997) begin
+                    queued_grp = 0;
+                    act_idx = 0;
+                    weight_idx = 0;
                     final_outputs = 0;
                 end
             end else if (ce) begin
@@ -84,16 +113,25 @@ module tb_core #(
                     if (cycle > 997)
                         final_outputs = final_outputs + 1;
                 end
-                if (in_valid) begin
-                    if (step_in_grp == STEPS - 1) begin
-                        exp_q[tail] = expected_groups[pkt_idx / STEPS];
-                        accepted_at[tail] = enabled_cycle;
-                        tail = tail + 1;
-                        step_in_grp = 0;
-                    end else begin
-                        step_in_grp = step_in_grp + 1;
-                    end
-                    pkt_idx = pkt_idx + 1;
+                if (in_act_valid && in_act_ready) begin
+                    act_accept_en[act_idx] = enabled_cycle;
+                    act_idx = act_idx + 1;
+                end
+                if (in_weight_valid && in_weight_ready) begin
+                    weight_accept_en[weight_idx] = enabled_cycle;
+                    weight_idx = weight_idx + 1;
+                end
+                while (queued_grp < GROUP_COUNT &&
+                       act_idx >= (queued_grp + 1) * ACT_BEATS &&
+                       weight_idx >= (queued_grp + 1) * WEIGHT_BEATS) begin
+                    exp_q[tail] = expected_groups[queued_grp];
+                    accepted_at[tail] =
+                        (act_accept_en[queued_grp * ACT_BEATS + ACT_BEATS - 1] >
+                         weight_accept_en[queued_grp * WEIGHT_BEATS + WEIGHT_BEATS - 1]) ?
+                        act_accept_en[queued_grp * ACT_BEATS + ACT_BEATS - 1] :
+                        weight_accept_en[queued_grp * WEIGHT_BEATS + WEIGHT_BEATS - 1];
+                    tail = tail + 1;
+                    queued_grp = queued_grp + 1;
                 end
                 enabled_cycle = enabled_cycle + 1;
             end
@@ -108,7 +146,7 @@ module tb_core #(
                     $fatal(1, "Core changed while CE was low");
                 held_checks = held_checks + 1;
             end
-            if (pkt_idx == PACKET_COUNT && head == tail && !out_valid)
+            if (act_idx == ACT_TOTAL && weight_idx == WEIGHT_TOTAL && head == tail && !out_valid)
                 empty_cycles = empty_cycles + 1;
             else
                 empty_cycles = 0;

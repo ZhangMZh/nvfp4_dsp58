@@ -19,7 +19,7 @@ object Generate {
         require(extra.subsetOf(Set("--internal-creg")),
             s"Unknown generator flags: ${(extra -- Set("--internal-creg")).mkString(", ")}")
         val internalCreg = extra.contains("--internal-creg")
-        val cregSlugs = Set("w2a16_gptq_g128", "w1p58a16_bitnet", "w1a16_binary_g256")
+        val cregSlugs = Set("w2a16_gptq_g128", "w1p58a16_bitnet", "w3a16_gptq_g128", "w1a16_binary_g256")
         require(!internalCreg || cregSlugs.contains(slug),
             s"--internal-creg is only valid for ${cregSlugs.toSeq.sorted.mkString(", ")}")
 
@@ -44,8 +44,8 @@ object Generate {
                 config.generateSystemVerilog(new W1P58A16BitnetAxis(fabricC = !internalCreg))
                 config.generateSystemVerilog(new W1P58A16BitnetFifo(fabricC = !internalCreg))
             case "w3a16_gptq_g128" =>
-                config.generateSystemVerilog(new W3A16GptqG128Axis)
-                config.generateSystemVerilog(new W3A16GptqG128Fifo)
+                config.generateSystemVerilog(new W3A16GptqG128Axis(fabricC = !internalCreg))
+                config.generateSystemVerilog(new W3A16GptqG128Fifo(fabricC = !internalCreg))
             case "w1a16_binary_g256" =>
                 config.generateSystemVerilog(new W1A16BinaryG256Axis(fabricC = !internalCreg))
                 config.generateSystemVerilog(new W1A16BinaryG256Fifo(fabricC = !internalCreg))

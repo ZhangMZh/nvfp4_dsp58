@@ -3,8 +3,8 @@
 
 // Synthesizable integration fixture: dual upstream FIFOs -> w3a16_gptq_g128_axis -> downstream FIFO.
 module w3a16_gptq_g128_fixture #(
-    parameter integer ACT_WIDTH = 256,
-    parameter integer WEIGHT_WIDTH = 384,
+    parameter integer ACT_WIDTH = 512,
+    parameter integer WEIGHT_WIDTH = 512,
     parameter integer OUTPUT_WIDTH = 200
 ) (
     input wire ap_clk,

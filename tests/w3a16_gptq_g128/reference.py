@@ -85,6 +85,30 @@ def pack_packet(x_16, codes_8x16) -> int:
     return value
 
 
+def pack_group_streams_512(x_128, codes_8x128):
+    """Pack one G128 group into multi-rate 512b streams: 4 act words + 6 dense INT3 weight words."""
+    assert len(x_128) == GROUP and len(codes_8x128) == ROWS
+    step_act = []
+    step_wt = []
+    for step in range(STEPS):
+        lo, hi = step * STRIPES, (step + 1) * STRIPES
+        pkt = pack_packet(x_128[lo:hi], [row[lo:hi] for row in codes_8x128])
+        step_act.append(pkt & ((1 << 256) - 1))
+        step_wt.append((pkt >> 256) & ((1 << 384) - 1))
+    act_words = [step_act[2 * b] | (step_act[2 * b + 1] << 256) for b in range(4)]
+    wt_words = []
+    for h in range(2):
+        half1536 = (
+            step_wt[4 * h]
+            | (step_wt[4 * h + 1] << 384)
+            | (step_wt[4 * h + 2] << 768)
+            | (step_wt[4 * h + 3] << 1152)
+        )
+        for w in range(3):
+            wt_words.append((half1536 >> (512 * w)) & ((1 << 512) - 1))
+    return act_words, wt_words
+
+
 def pack_result(partials_8) -> int:
     """Pack 8 exact signed 25-bit partials tightly into 200 bits."""
     value = 0

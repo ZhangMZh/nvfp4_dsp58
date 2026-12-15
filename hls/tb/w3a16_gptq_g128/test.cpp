@@ -68,16 +68,30 @@ int main() {
             return 2;
         }
         const result_word_t expected(("0x" + exp_line).c_str(), 16);
+        ap_uint<256> act_steps[kSteps];
+        ap_uint<1536> wt_half[2] = {0, 0};
         for (unsigned step = 0; step < kSteps; ++step) {
             std::string pkt_line;
-            if (!(pkt_file >> pkt_line) ||
-                pkt_line.size() != (act_word_t::width + weight_word_t::width) / 4U) {
+            if (!(pkt_file >> pkt_line) || pkt_line.size() != 160U) {
                 std::cerr << "Missing or malformed packet at group " << groups << " step " << step << '\n';
                 return 3;
             }
-            const ap_uint<act_word_t::width + weight_word_t::width> pkt(("0x" + pkt_line).c_str(), 16);
-            act_in.write(pkt.range(act_word_t::width - 1U, 0U));
-            wt_in.write(pkt.range(act_word_t::width + weight_word_t::width - 1U, act_word_t::width));
+            const ap_uint<640> pkt(("0x" + pkt_line).c_str(), 16);
+            act_steps[step] = pkt.range(255, 0);
+            const unsigned half_idx = step / 4U;
+            const unsigned sub = step & 3U;
+            wt_half[half_idx].range(384U * sub + 383U, 384U * sub) = pkt.range(639, 256);
+        }
+        for (unsigned b = 0; b < kActBeats; ++b) {
+            act_word_t aw = 0;
+            aw.range(255, 0) = act_steps[2U * b];
+            aw.range(511, 256) = act_steps[2U * b + 1U];
+            act_in.write(aw);
+        }
+        for (unsigned h = 0; h < 2U; ++h) {
+            for (unsigned w = 0; w < 3U; ++w) {
+                wt_in.write(wt_half[h].range(512U * w + 511U, 512U * w));
+            }
         }
         w3a16_gptq_g128_hls(act_in, wt_in, output);
         const result_word_t got = output.read();
