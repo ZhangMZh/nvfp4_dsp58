@@ -25,8 +25,8 @@ Out-of-context routed results for `<slug>_axis` on `xcv80-lsva4737-2MHP-e-S` (Vi
 | `NVFP4_BLOCK16` | `3.333333` / 300 | 5 | 210 / 127 | `+0.638` / `+0.010` | `144` / `64` bits | `5` / `7` / `9` clocks (`II=1`) |
 | `W2A16_GPTQ_G128` | `4.0` / 250 | 64 | 2,388 / 5,829 | `+0.965` / `0.000` | `512 + 512` / `192` bits | `9` / `11` / `13` clocks (pkt `II=1`, grp `II=4`) |
 | `W1P58A16_BITNET` | `4.0` / 250 | 64 | 2,324 / 5,701 | `+0.745` / `+0.002` | `512 + 512` / `192` bits | `9` / `11` / `13` clocks (pkt `II=1`, grp `II=4`) |
-| `W3A16_GPTQ_G128` | `4.0` / 250 | 64 | 944 / 2,966 | `+1.147` / `0.000` | `256 + 384` / `200` bits | `9` / `11` / `13` clocks (pkt `II=1`, grp `II=8`) |
-| `W1A16_BINARY_G256` | `4.0` / 250 | 64 | 4,198 / 7,264 | `+0.798` / `0.000` | `512 + 512` / `384` bits | `9` / `11` / `13` clocks (pkt `II=1`, grp `II=8`) |
+| `W3A16_GPTQ_G128` | `4.0` / 250 | 32 | 4,233 / 3,871 | `+1.129` / `+0.005` | `512 + 512` / `200` bits | `9` / `11` / `13` clocks (4 act + 6 wt, grp `II=8`) |
+| `W1A16_BINARY_G256` | `4.0` / 250 | 32 | 2,738 / 4,374 | `+1.130` / `+0.008` | `512 + 512` / `192` bits | `9` / `11` / `13` clocks (8 act + 4 wt, grp `II=8`) |
 
 ## Directory Layout
 
@@ -75,7 +75,7 @@ cmake --build build-nvfp4 --target rtl-impl --parallel 2
 
 ### Verification Coverage
 
-- **`ctest` (`taxonomy` + `reference`):** Validates cross-layer precision metadata and `<slug>` symmetry plus independent Python oracles (exhaustive NVFP4 E2M1 pairs, signed zeros, extrema, all 65,536 E4M3 scale pairs, NaN/invalid handling; exhaustive 65,536-pattern BF16 G128/G256 windows, exhaustive 65,535-value BitNet ternary `LUT6_2` + sign-extension proof, exhaustive 64-pair W3A16 dual-row `A27` pack/borrow-unpack proof, exhaustive W1A16 shared `S+/S-` 17-bit mux-XOR proof, offset-binary / BitNet code validation, lane isolation, and 24-bit/25-bit range checks).
+- **`ctest` (`taxonomy` + `reference`):** Validates cross-layer precision metadata and `<slug>` symmetry plus independent Python oracles (exhaustive NVFP4 E2M1 pairs, signed zeros, extrema, all 65,536 E4M3 scale pairs, NaN/invalid handling; exhaustive 65,536-pattern BF16 G128/G256 windows, exhaustive 65,535-value BitNet ternary `LUT6_2` + sign-extension proof, exhaustive 64-pair W3A16 32-DSP Hybrid `M + C` (`A34` / `C42` + `Int3LsbPairInitHex` `LUT6_2`) and 4-phase `512b -> 384b` gearbox proof, exhaustive W1A16 8-row shared `S+/S-` 17-bit mux-XOR and `512b -> 256b` half-slice proof, offset-binary / BitNet code validation, lane isolation, and 24-bit/25-bit range checks).
 - **`rtl-sim` & `hls-cosim`:** Covers native core (`rtl-sim-core`), AXI4-Stream (`rtl-sim-axis`), FIFO (`rtl-sim-fifo`), integration fixture (`rtl-sim-integration`), UNISIM `DSP58 TWO24` & `INT24 ONE58` smoke (`rtl-sim-smoke` for A16), HLS C-sim (`hls-csim`), and Vitis HLS random-stall cosim + external SystemVerilog scoreboard (`hls-cosim`), including stalls, bubbles, CE pauses, resets (including mid-group reset for A16), and draining.
 - **`rtl-impl`:** Verifies routed timing closure (`0.1 ns` setup/hold uncertainty), exact DSP58 counts/modes, `0` SRL LUTs (A16), `0` BRAM/URAM, and positive boundary interface slacks across standalone `_axis` and `_fixture` builds.
 

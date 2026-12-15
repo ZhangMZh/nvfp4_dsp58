@@ -42,8 +42,8 @@ In Block Design, use **Add IP**, select the exported IP, and connect clock, rese
 
 - `NVFP4_BLOCK16`: single `144`-bit input stream (`s_axis` / `input_r`) and `64`-bit output stream (`m_axis` / `output_r`).
 - `W2A16_GPTQ_G128` / `W1P58A16_BITNET`: dual `512`-bit input streams (`s_axis_act` / `act`, `s_axis_weight` / `weight`) and `192`-bit output stream (`m_axis` / `output_r`).
-- `W3A16_GPTQ_G128`: `256`-bit activation stream (`s_axis_act` / `act`), `384`-bit weight stream (`s_axis_weight` / `weight`), and `200`-bit (`8 x int25`) output stream (`m_axis` / `output_r`).
-- `W1A16_BINARY_G256`: dual `512`-bit input streams (`s_axis_act` / `act`, `s_axis_weight` / `weight`) and `384`-bit (`16 x int24`) output stream (`m_axis` / `output_r`).
+- `W3A16_GPTQ_G128`: multi-rate dual `512`-bit input streams (`s_axis_act` / `act` read 4 beats/group, `s_axis_weight` / `weight` read 6 beats/group) and `200`-bit (`8 x int25`) output stream (`m_axis` / `output_r`).
+- `W1A16_BINARY_G256`: multi-rate dual `512`-bit input streams (`s_axis_act` / `act` read 8 beats/group, `s_axis_weight` / `weight` read 4 beats/group) and `192`-bit (`8 x int24`) output stream (`m_axis` / `output_r`).
 - Match reset polarity (`ap_rst` active-high for RTL IPs, `ap_rst_n` active-low for HLS IPs).
 
 ## Reuse Inside a Vitis HLS Design

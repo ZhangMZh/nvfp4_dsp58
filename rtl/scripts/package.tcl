@@ -17,11 +17,11 @@ if {$slug eq "nvfp4_block16"} {
     set_property display_name {NVFP4_BLOCK16 exact block-scaled 16-element dot product} $core
     set_property description {Five-cycle exact E4M3 block-16 scaled E2M1 dot16; II=1, 5 DSP58s. Input {scale_b,scale_a,b,a} (144b); output bits 47:0 signed result/2^20, bit 48 invalid, bits 63:49 zero.} $core
 } elseif {$slug eq "w2a16_gptq_g128"} {
-    set_property display_name {W2A16_GPTQ_G128 DSP58 TWO24 SIMD Engine} $core
-    set_property description {Nine-cycle exact 8x128 BFP-16 x INT2 group dot engine; 256 MAC/cycle, 64 DSP58 TWO24 SIMD slices, 2176 LUT6_2, 0 SRLs. Dual 512b act/weight AXIS inputs; 192b (8xint24) output per 4 packets.} $core
+    set_property display_name {W2A16_GPTQ_G128 Hybrid DSP58 INT24 Engine} $core
+    set_property description {Nine-cycle exact 8x128 BFP-16 x INT2 group dot engine; 256 MAC/cycle, 64 DSP58 INT24 ONE58 slices (M+C hybrid), 1088 LUT6_2, 0 SRLs. Dual 512b act/weight AXIS inputs; 192b (8xint24) output per 4 packets.} $core
 } elseif {$slug eq "w1p58a16_bitnet"} {
-    set_property display_name {W1P58A16_BITNET Ternary DSP58 TWO24 SIMD Engine} $core
-    set_property description {Nine-cycle exact 8x128 BFP-16 x BitNet ternary group dot engine; 256 MAC/cycle, 64 DSP58 TWO24 SIMD slices, 2048 4-input LUT6_2, 0 SRLs. Dual 512b act/weight AXIS inputs; 192b (8xint24) output per 4 packets.} $core
+    set_property display_name {W1P58A16_BITNET Ternary Hybrid DSP58 INT24 Engine} $core
+    set_property description {Nine-cycle exact 8x128 BFP-16 x BitNet ternary group dot engine; 256 MAC/cycle, 64 DSP58 INT24 ONE58 slices (M+C hybrid), 1024 4-input LUT6_2, 0 SRLs. Dual 512b act/weight AXIS inputs; 192b (8xint24) output per 4 packets.} $core
 } elseif {$slug eq "w3a16_gptq_g128"} {
     set_property display_name {W3A16_GPTQ_G128 Hybrid 32-DSP58 INT24 Engine} $core
     set_property description {Nine-cycle exact 8x128 BFP-16 x INT3 group dot engine; 128 MAC/cycle, 32 DSP58 INT24 ONE58 slices (M+C hybrid with shared 3*X and Stage-0 512b 3:4 weight/act unpack), 0 SRLs. Dual 512b act (4 beats) / 512b weight (6 beats) AXIS inputs; 200b (8xint25) output per 8 steps.} $core
