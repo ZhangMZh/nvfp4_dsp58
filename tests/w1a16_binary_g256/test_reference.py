@@ -23,11 +23,13 @@ from bfp16_common import (  # noqa: E402
 from reference import (  # noqa: E402
     GROUP,
     ROWS,
+    STEPS,
     STRIPES,
     decode_binary_code,
     directed_groups,
     group_partials,
     pack_binary_weight,
+    pack_group_streams_512,
     pack_packet,
     pack_result,
     pack_uint1_offset,
@@ -131,16 +133,29 @@ class W1A16BinaryG256Tests(unittest.TestCase):
         x32 = [rng.randint(-32767, 32767) for _ in range(STRIPES)]
         c32 = [[rng.randrange(2) for _ in range(STRIPES)] for _ in range(ROWS)]
         pkt = pack_packet(x32, c32)
-        self.assertLess(pkt, 1 << 1024)
+        self.assertEqual(ROWS, 8)
+        self.assertLess(pkt, 1 << 768)
         for k in range(STRIPES):
             raw = (pkt >> (16 * k)) & 0xFFFF
             self.assertEqual(raw - 0x10000 if raw >= 0x8000 else raw, x32[k])
             for r in range(ROWS):
                 self.assertEqual((pkt >> (512 + ROWS * k + r)) & 1, c32[r][k])
 
+        x256 = [rng.randint(-32767, 32767) for _ in range(GROUP)]
+        c256 = [[rng.randrange(2) for _ in range(GROUP)] for _ in range(ROWS)]
+        act_words, wt_words = pack_group_streams_512(x256, c256)
+        self.assertEqual((len(act_words), len(wt_words)), (8, 4))
+        for step in range(STEPS):
+            wt_half = (wt_words[step // 2] >> (256 * (step & 1))) & ((1 << 256) - 1)
+            exp_pkt = pack_packet(
+                x256[step * STRIPES : (step + 1) * STRIPES],
+                [row[step * STRIPES : (step + 1) * STRIPES] for row in c256],
+            )
+            self.assertEqual(act_words[step] | (wt_half << 512), exp_pkt)
+
         partials = [rng.randint(LANE_MIN, LANE_MAX) for _ in range(ROWS)]
         res = pack_result(partials)
-        self.assertLess(res, 1 << 384)
+        self.assertLess(res, 1 << 192)
         for r in range(ROWS):
             raw = (res >> (24 * r)) & 0xFFFFFF
             self.assertEqual(raw - (1 << 24) if raw >= (1 << 23) else raw, partials[r])

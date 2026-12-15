@@ -6,7 +6,7 @@ void ingress_act(hls::stream<dsp58::w1a16_binary_g256::act_word_t> &in,
                  hls::stream<dsp58::w1a16_binary_g256::act_word_t> &packets) {
 #pragma HLS INLINE off
 #pragma HLS PIPELINE II = 8
-    for (unsigned step = 0; step < dsp58::w1a16_binary_g256::kSteps; ++step) {
+    for (unsigned beat = 0; beat < dsp58::w1a16_binary_g256::kActBeats; ++beat) {
 #pragma HLS UNROLL
         packets.write(in.read());
     }
@@ -15,9 +15,8 @@ void ingress_act(hls::stream<dsp58::w1a16_binary_g256::act_word_t> &in,
 void ingress_weight(hls::stream<dsp58::w1a16_binary_g256::weight_word_t> &in,
                     hls::stream<dsp58::w1a16_binary_g256::weight_word_t> &packets) {
 #pragma HLS INLINE off
-#pragma HLS PIPELINE II = 8
-    for (unsigned step = 0; step < dsp58::w1a16_binary_g256::kSteps; ++step) {
-#pragma HLS UNROLL
+    for (unsigned beat = 0; beat < dsp58::w1a16_binary_g256::kWeightBeats; ++beat) {
+#pragma HLS PIPELINE II = 1
         packets.write(in.read());
     }
 }

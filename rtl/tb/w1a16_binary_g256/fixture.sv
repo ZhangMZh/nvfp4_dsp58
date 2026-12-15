@@ -5,7 +5,7 @@
 module w1a16_binary_g256_fixture #(
     parameter integer ACT_WIDTH = 512,
     parameter integer WEIGHT_WIDTH = 512,
-    parameter integer OUTPUT_WIDTH = 384
+    parameter integer OUTPUT_WIDTH = 192
 ) (
     input wire ap_clk,
     input wire ap_rst,

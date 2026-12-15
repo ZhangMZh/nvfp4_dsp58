@@ -13,30 +13,33 @@ module w1a16_binary_g256_axis (
   input  wire [511:0]  s_axis_weight_tdata,
   input  wire          s_axis_weight_tvalid,
   output wire          s_axis_weight_tready,
-  output wire [383:0]  m_axis_tdata,
+  output wire [191:0]  m_axis_tdata,
   output wire          m_axis_tvalid,
   input  wire          m_axis_tready
 );
 
+  wire                core_in_act_ready;
+  wire                core_in_weight_ready;
   wire                core_out_valid;
-  wire       [383:0]  core_out_data;
+  wire       [191:0]  core_out_data;
   wire                advance;
-  wire                bothValid;
 
   w1a16_binary_g256_core core (
-    .clk       (ap_clk                    ), //i
-    .rst       (ap_rst                    ), //i
-    .ce        (advance                   ), //i
-    .in_valid  (bothValid                 ), //i
-    .in_act    (s_axis_act_tdata[511:0]   ), //i
-    .in_weight (s_axis_weight_tdata[511:0]), //i
-    .out_valid (core_out_valid            ), //o
-    .out_data  (core_out_data[383:0]      )  //o
+    .clk             (ap_clk                    ), //i
+    .rst             (ap_rst                    ), //i
+    .ce              (advance                   ), //i
+    .in_act_valid    (s_axis_act_tvalid         ), //i
+    .in_act_ready    (core_in_act_ready         ), //o
+    .in_act          (s_axis_act_tdata[511:0]   ), //i
+    .in_weight_valid (s_axis_weight_tvalid      ), //i
+    .in_weight_ready (core_in_weight_ready      ), //o
+    .in_weight       (s_axis_weight_tdata[511:0]), //i
+    .out_valid       (core_out_valid            ), //o
+    .out_data        (core_out_data[191:0]      )  //o
   );
   assign advance = ((! ap_rst) && ((! core_out_valid) || m_axis_tready));
-  assign bothValid = (s_axis_act_tvalid && s_axis_weight_tvalid);
-  assign s_axis_act_tready = (advance && s_axis_weight_tvalid);
-  assign s_axis_weight_tready = (advance && s_axis_act_tvalid);
+  assign s_axis_act_tready = ((! ap_rst) && core_in_act_ready);
+  assign s_axis_weight_tready = ((! ap_rst) && core_in_weight_ready);
   assign m_axis_tvalid = ((! ap_rst) && core_out_valid);
   assign m_axis_tdata = core_out_data;
 

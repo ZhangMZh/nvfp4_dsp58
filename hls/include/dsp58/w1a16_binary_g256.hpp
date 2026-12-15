@@ -12,16 +12,20 @@
 namespace dsp58 {
 namespace w1a16_binary_g256 {
 
-constexpr unsigned kRows = 16U;
+constexpr unsigned kRows = 8U;
 constexpr unsigned kStripes = 32U;
 constexpr unsigned kSteps = 8U;
+constexpr unsigned kActBeats = 8U;
+constexpr unsigned kWeightBeats = 4U;
 constexpr unsigned kGroupElems = kStripes * kSteps; // 256
 
-// Dual 512-bit input streams (32 int16 activations; 32x16 1-bit binary weights per beat).
+// Multi-rate 512-bit input streams per 8-step G256 group:
+//   act:    8 x 512b words (32 signed int16 activations per step, II=1)
+//   weight: 4 x 512b words ({odd_step_256b, even_step_256b} of 32x8 1-bit codes, read on steps 0, 2, 4, 6)
 using act_word_t = ap_uint<512>;
 using weight_word_t = ap_uint<512>;
-// Output: 16 signed 24-bit exact group partials packed in 384 bits.
-using result_word_t = ap_uint<384>;
+// Output: 8 signed 24-bit exact group partials packed in 192 bits.
+using result_word_t = ap_uint<192>;
 
 // Decode 1-bit binary sign code: 0 -> +1, 1 -> -1 (w = 1 - 2 * code).
 inline int decode_binary_code(unsigned code) {
@@ -49,8 +53,8 @@ inline ap_int<24> unpack_partial(result_word_t word, unsigned row) {
 } // namespace w1a16_binary_g256
 } // namespace dsp58
 
-// Consumes 8 activation + 8 weight packets (256 elements x 16 rows) and writes 1 packed result.
-// RTL blackbox: packet II=1, group II=8, latency 9 cycles.
+// Consumes 8 x 512b activation + 4 x 512b weight words (256 elements x 8 rows) and writes 1 packed result.
+// RTL blackbox: group II=8, latency 9 cycles.
 void w1a16_binary_g256_rtl(hls::stream<dsp58::w1a16_binary_g256::act_word_t> &act,
                            hls::stream<dsp58::w1a16_binary_g256::weight_word_t> &weight,
                            hls::stream<dsp58::w1a16_binary_g256::result_word_t> &output);

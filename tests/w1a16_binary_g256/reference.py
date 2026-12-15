@@ -21,7 +21,7 @@ from bfp16_common import (  # noqa: E402
 )
 
 
-ROWS = 16
+ROWS = 8
 STRIPES = 32
 STEPS = 8
 GROUP = STRIPES * STEPS  # 256 elements per G256 group
@@ -70,24 +70,37 @@ def quantize_w1a16_binary_g256(w_bf16_rows):
     return codes_out, scales_out
 
 
-def pack_packet(x_32, codes_16x32) -> int:
-    """Pack 32 signed int16 activations in [511:0] and 16x32 1-bit codes in [1023:512]."""
+def pack_packet(x_32, codes_8x32) -> int:
+    """Pack 32 signed int16 activations in [511:0] and 8x32 1-bit codes in [767:512]."""
     value = 0
     for k in range(STRIPES):
         value |= (x_32[k] & 0xFFFF) << (16 * k)
     for k in range(STRIPES):
         for row in range(ROWS):
-            value |= (codes_16x32[row][k] & 1) << (512 + ROWS * k + row)
+            value |= (codes_8x32[row][k] & 1) << (512 + ROWS * k + row)
     return value
 
 
-def pack_result(partials_16) -> int:
-    """Pack 16 exact signed 24-bit partials into 384 bits."""
+def pack_group_streams_512(x_256, codes_8x256):
+    """Pack one 8-row G256 group into 8 x 512b act words + 4 x 512b {odd_256b, even_256b} weight words."""
+    assert len(x_256) == GROUP and len(codes_8x256) == ROWS
+    act_words, wt_halves = [], []
+    for step in range(STEPS):
+        lo, hi = step * STRIPES, (step + 1) * STRIPES
+        pkt = pack_packet(x_256[lo:hi], [row[lo:hi] for row in codes_8x256])
+        act_words.append(pkt & ((1 << 512) - 1))
+        wt_halves.append((pkt >> 512) & ((1 << 256) - 1))
+    wt_words = [wt_halves[2 * s] | (wt_halves[2 * s + 1] << 256) for s in range(STEPS // 2)]
+    return act_words, wt_words
+
+
+def pack_result(partials_8) -> int:
+    """Pack 8 exact signed 24-bit partials into 192 bits."""
     value = 0
     mask = (1 << LANE_BITS) - 1
     for row in range(ROWS):
-        assert LANE_MIN <= partials_16[row] <= LANE_MAX
-        value |= (partials_16[row] & mask) << (LANE_BITS * row)
+        assert LANE_MIN <= partials_8[row] <= LANE_MAX
+        value |= (partials_8[row] & mask) << (LANE_BITS * row)
     return value
 
 
@@ -171,8 +184,8 @@ def write_vectors(output_dir: Path, seed: int = 0x116256, random_count: int = 20
         for step in range(STEPS):
             lo, hi = step * STRIPES, (step + 1) * STRIPES
             pkt = pack_packet(x[lo:hi], [row[lo:hi] for row in codes])
-            packet_lines.append(f"{pkt:0256x}\n")
-        expected_lines.append(f"{pack_result(partials):096x}\n")
+            packet_lines.append(f"{pkt:0192x}\n")
+        expected_lines.append(f"{pack_result(partials):048x}\n")
         group_count += 1
     (output_dir / "packets.mem").write_text("".join(packet_lines))
     (output_dir / "expected.mem").write_text("".join(expected_lines))

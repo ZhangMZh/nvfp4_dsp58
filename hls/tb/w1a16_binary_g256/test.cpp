@@ -36,8 +36,8 @@ int main() {
     {
         result_word_t probe = 0;
         probe.range(23, 0) = ap_int<24>(-8388352);
-        probe.range(383, 360) = ap_int<24>(8388352);
-        if (unpack_partial(probe, 0U) != -8388352 || unpack_partial(probe, 15U) != 8388352) {
+        probe.range(191, 168) = ap_int<24>(8388352);
+        if (unpack_partial(probe, 0U) != -8388352 || unpack_partial(probe, 7U) != 8388352) {
             std::cerr << "Partial unpack helper check failed\n";
             return 14;
         }
@@ -61,16 +61,23 @@ int main() {
             return 2;
         }
         const result_word_t expected(("0x" + exp_line).c_str(), 16);
+        ap_uint<256> wt_even = 0;
         for (unsigned step = 0; step < kSteps; ++step) {
             std::string pkt_line;
-            if (!(pkt_file >> pkt_line) ||
-                pkt_line.size() != (act_word_t::width + weight_word_t::width) / 4U) {
+            if (!(pkt_file >> pkt_line) || pkt_line.size() != 192U) {
                 std::cerr << "Missing or malformed packet at group " << groups << " step " << step << '\n';
                 return 3;
             }
-            const ap_uint<act_word_t::width + weight_word_t::width> pkt(("0x" + pkt_line).c_str(), 16);
-            act_in.write(pkt.range(act_word_t::width - 1U, 0U));
-            wt_in.write(pkt.range(act_word_t::width + weight_word_t::width - 1U, act_word_t::width));
+            const ap_uint<768> pkt(("0x" + pkt_line).c_str(), 16);
+            act_in.write(pkt.range(511, 0));
+            if ((step & 1U) == 0U) {
+                wt_even = pkt.range(767, 512);
+            } else {
+                weight_word_t ww = 0;
+                ww.range(255, 0) = wt_even;
+                ww.range(511, 256) = pkt.range(767, 512);
+                wt_in.write(ww);
+            }
         }
         w1a16_binary_g256_hls(act_in, wt_in, output);
         const result_word_t got = output.read();
