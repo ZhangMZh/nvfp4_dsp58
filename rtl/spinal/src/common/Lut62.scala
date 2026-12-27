@@ -28,8 +28,8 @@ object Lut62 {
     //   sel = 00 -> 0; sel = 01 -> X[15]; sel = 10 or 11 -> ~X[15].
     // Inputs: I0 = X[15], I1 = even[0], I2 = even[1], I3 = odd[0], I4 = odd[1], I5 = 1.
     val Int2SignPairInitHex = "5555AA0058585858"
-    // Biased variant for Hybrid M+C port C: O5 = ~Y_even[16] (adds +2^16 bias), O6 = Y_odd[16].
-    val Int2BiasedSignPairInitHex = "5555AA00A7A7A7A7"
+    // Dual-biased variant for 3-row ONE58 packing: O5 = ~Y_r0[16] (+2^16), O6 = ~Y_r1[16] (+2^16).
+    val Int2DualBiasedSignPairInitHex = "AAAA55FFA7A7A7A7"
 
     // W1P58A16_BITNET (ternary w in {-1,0,+1}): 4-input dual-bit encoder with no X[2*b-1] shift
     // input and no 17th sign bit (for |X| <= 32767, w*X = sign_ext24(Y[15:0]) + sel[1] is exact):
